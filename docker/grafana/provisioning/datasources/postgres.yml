@@ -1,0 +1,19 @@
+apiVersion: 1
+
+datasources:
+  - name: Wildfire PM25 PostgreSQL
+    uid: wildfire-pm25-postgres
+    type: postgres
+    access: proxy
+    url: db:5432
+    user: $POSTGRES_USER
+    secureJsonData:
+      password: $POSTGRES_PASSWORD
+    jsonData:
+      database: $POSTGRES_DB
+      sslmode: disable
+      postgresVersion: 1700
+      timescaledb: true
+    isDefault: true
+    editable: false
+
