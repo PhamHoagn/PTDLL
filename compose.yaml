@@ -20,18 +20,16 @@ services:
       retries: 20
 
   minio:
-    image: localstack/localstack:4.14.0
+    image: chrislusf/seaweedfs:4.48
     restart: unless-stopped
+    command: ["mini", "-dir=/data", "-ip=minio", "-ip.bind=0.0.0.0"]
     environment:
-      SERVICES: s3
-      AWS_DEFAULT_REGION: us-east-1
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
-      PERSISTENCE: "1"
     ports:
-      - "127.0.0.1:${MINIO_API_PORT:-9000}:4566"
+      - "127.0.0.1:${MINIO_API_PORT:-9000}:8333"
     volumes:
-      - minio_data:/var/lib/localstack
+      - s3_durable_data:/data
 
   minio-init:
     image: ptdll-mlflow
@@ -40,7 +38,7 @@ services:
     depends_on:
       - minio
     environment:
-      MLFLOW_S3_ENDPOINT_URL: http://minio:4566
+      MLFLOW_S3_ENDPOINT_URL: http://minio:8333
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
@@ -61,7 +59,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      MLFLOW_S3_ENDPOINT_URL: http://minio:4566
+      MLFLOW_S3_ENDPOINT_URL: http://minio:8333
       AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
       AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
     command:
@@ -109,5 +107,6 @@ services:
 volumes:
   postgres_data:
   minio_data:
+  s3_durable_data:
   grafana_data:
   mongo_data:

@@ -43,9 +43,18 @@ docker compose --profile full up -d
 
 Secrets are stored only in the untracked `.env` file. Do not commit it.
 
-The local S3 endpoint uses LocalStack because the MinIO public container
-registry requires authentication. Bucket names and S3 client code remain the
-same, so MinIO or AWS S3 can replace it later without changing the lake layout.
+S3 local sử dụng SeaweedFS 4.48 và volume `ptdll_s3_durable_data`.
+Đã kiểm tra giữ dữ liệu sau restart và tạo lại container.
+Tên service `minio` được giữ để tương thích cấu hình nội bộ; đây là SeaweedFS,
+không phải MinIO. Volume LocalStack cũ vẫn được giữ để có thể khôi phục.
+
+Hướng dẫn Python: [PYTHON_SETUP.md](PYTHON_SETUP.md).
+Hướng dẫn thu thập dữ liệu: [INGESTION.md](INGESTION.md).
+Hướng dẫn Silver: [SILVER.md](SILVER.md).
+Kiểm tra coverage và ghép khí tượng lịch sử: [HISTORICAL_DATA.md](HISTORICAL_DATA.md).
+Gold thử nghiệm và định nghĩa đặc trưng: [GOLD.md](GOLD.md).
+Nhận xét, kết quả và kế hoạch tiếp theo: [TIEN_DO_VA_KE_HOACH.md](TIEN_DO_VA_KE_HOACH.md).
+Mở rộng 30 ngày và serving PostgreSQL: [MONTHLY_HISTORY.md](MONTHLY_HISTORY.md).
 
 ## Stop services
 

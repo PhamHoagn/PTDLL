@@ -1,10 +1,28 @@
-# Python development on Windows
+# Hướng dẫn sử dụng môi trường Python trên Windows
 
-The project virtual environment uses Python 3.12 at `D:\PTDLL\.venv`.
-In VS Code, open `D:\PTDLL`, choose **Python: Select Interpreter**, and select
-`D:\PTDLL\.venv\Scripts\python.exe`. Use that interpreter for notebooks too.
+Dự án sử dụng Python 3.12 với môi trường riêng tại `D:\PTDLL\.venv`.
+Mở Docker Desktop và chờ Docker Engine chạy trước khi kiểm tra các dịch vụ.
+Trong VS Code, mở `D:\PTDLL`, chọn **Python: Select Interpreter** và chọn
+`D:\PTDLL\.venv\Scripts\python.exe`. Chọn cùng môi trường trong **Select Kernel**
+nếu sử dụng notebook.
 
-Run checks from PowerShell without activating the environment:
+## Kích hoạt môi trường trong PowerShell
+
+```powershell
+cd D:\PTDLL
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+.\.venv\Scripts\Activate.ps1
+python check_environment.py
+python -m pip check
+```
+
+Execution Policy ở trên chỉ áp dụng cho cửa sổ PowerShell hiện tại.
+Khi đầu dòng có `(.venv)`, môi trường đã được kích hoạt.
+Để thoát môi trường, chạy `deactivate`.
+
+## Kiểm tra mà không cần kích hoạt môi trường
+
+Có thể gọi trực tiếp Python của dự án:
 
 ```powershell
 cd D:\PTDLL
@@ -12,26 +30,49 @@ cd D:\PTDLL
 .\.venv\Scripts\python.exe -m pip check
 ```
 
-Recreate the Windows environment from the installed version snapshot:
+Kết quả mong đợi là các dòng `PASS` và `No broken requirements found.`
+Thông báo khóa API `not configured` có nghĩa là chưa khai báo khóa,
+không phải lỗi cài đặt Python.
+
+## Cài lại môi trường theo phiên bản đã lưu
+
+Chỉ chạy khi cần tạo lại môi trường. Dùng đúng Python 3.12 đã có trên máy:
 
 ```powershell
-python -m venv .venv
+cd D:\PTDLL
+& 'C:\Users\Admin\AppData\Local\Programs\Python\Python312\python.exe' -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
 ```
 
-Use Python 3.12 for the recreation command. A Windows virtual environment
-cannot be used by Ubuntu; create a separate Linux virtual environment if
-moving Python execution into WSL. The lock file is a Windows snapshot.
+`requirements.txt` liệt kê thư viện cần dùng; `requirements-lock.txt` lưu
+chính xác phiên bản đã cài trên Windows. Môi trường Windows không dùng trực
+tiếp được trong Ubuntu; nếu chuyển sang chạy Python trong WSL, cần tạo
+môi trường Linux riêng.
 
-Add these entries to the local `.env` when the source API keys are available:
+## Khai báo khóa API
+
+Khi đã có khóa NASA FIRMS và OpenAQ, mở file `D:\PTDLL\.env` và thêm hai dòng
+dưới đây. Điền khóa của bạn sau dấu `=`:
 
 ```dotenv
 FIRMS_MAP_KEY=
 OPENAQ_API_KEY=
 ```
 
-Keep the real keys out of source control. The environment check reports only
-whether keys exist and never prints their values.
+Lưu file rồi chạy lại `check_environment.py`. Script chỉ báo khóa đã được
+cấu hình hay chưa, không in giá trị khóa và chưa kiểm tra khóa với nhà cung cấp.
+Không đưa file `.env` chứa mật khẩu và khóa API lên Git.
 
-The current core stack supports batch development. MongoDB is available through
-the `full` Compose profile; Spark and Sedona have not yet been installed.
+## Phạm vi môi trường hiện tại
+
+Môi trường phục vụ xử lý dữ liệu theo lô. MongoDB có cấu hình trong profile
+`full` của Docker Compose nhưng chưa được bật. Spark và Sedona chưa được cài.
+
+## Lưu ý về dữ liệu S3 local
+
+Ngày 14/10/2026, S3 local được chuyển sang SeaweedFS 4.48 với Docker volume
+`ptdll_s3_durable_data`. File thử nghiệm giữ nguyên sau restart và tạo lại
+container; các file Bronze thực cũng được kiểm tra checksum sau restart.
+Dữ liệu Bronze được lưu đồng thời trong `D:\PTDLL\data\bronze` và S3.
+Giữ bản sao lưu tại `D:\PTDLL\backups`; không chạy `docker compose down --volumes`
+nếu muốn giữ dữ liệu. Xem [INGESTION.md](INGESTION.md) để chạy lô thu thập.
