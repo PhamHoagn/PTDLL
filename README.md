@@ -55,6 +55,11 @@ Kiểm tra coverage và ghép khí tượng lịch sử: [HISTORICAL_DATA.md](HI
 Gold thử nghiệm và định nghĩa đặc trưng: [GOLD.md](GOLD.md).
 Nhận xét, kết quả và kế hoạch tiếp theo: [TIEN_DO_VA_KE_HOACH.md](TIEN_DO_VA_KE_HOACH.md).
 Mở rộng 30 ngày và serving PostgreSQL: [MONTHLY_HISTORY.md](MONTHLY_HISTORY.md).
+Đánh giá mô hình trước 3 giờ và kết quả MLflow: [MODEL_EVALUATION.md](MODEL_EVALUATION.md).
+
+Dashboard dữ liệu: http://127.0.0.1:3000/d/ptdll-history-v1
+
+Dashboard đánh giá hồi cứu: http://127.0.0.1:3000/d/ptdll-evaluation-v1
 
 ## Stop services
 

@@ -1,0 +1,326 @@
+{
+  "uid": "ptdll-evaluation-v1",
+  "title": "PTDLL · Đánh giá dự báo hồi cứu",
+  "schemaVersion": 41,
+  "version": 2,
+  "editable": true,
+  "tags": [
+    "ptdll-managed",
+    "đánh giá",
+    "hồi cứu"
+  ],
+  "timezone": "utc",
+  "refresh": "",
+  "time": {
+    "from": "2026-10-05T00:00:00+00:00",
+    "to": "2026-10-11T00:00:00+00:00"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Đánh giá dự báo PM2.5 trước 3 giờ · tập test lịch sử",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 4
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Thử nghiệm hồi cứu · 05/10/2026 – 10/10/2026 UTC · Chưa triển khai dự báo trực tiếp.**  \nMô hình được chọn bằng validation: **RF · PM2.5 + ERA5 + cháy**. Mô hình chưa vượt baseline trên test. Các đường dự báo dưới đây được tính từ lịch sử đã khóa, không phải dự báo đang phát ra theo thời gian thực.  \nChọn trạm và mô hình để xem đường biểu diễn. Bảng chỉ số luôn tính trên toàn bộ tập test đã cố định."
+      }
+    },
+    {
+      "id": 2,
+      "title": "Thực đo & dự báo trên tập test · µg/m³",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 11
+      },
+      "description": "Trục thời gian là đầu giờ mục tiêu UTC. Dự báo được tạo trước cuối giờ mục tiêu 3 giờ. Khoảng trống là giờ không có mẫu test đủ điều kiện; không nội suy.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: µg/m³",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1.5,
+            "fillOpacity": 8,
+            "spanNulls": false,
+            "showPoints": "never",
+            "axisPlacement": "auto",
+            "axisLabel": "",
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "rawSql": "WITH subset AS (SELECT * FROM analytics.latest_evaluation_prediction WHERE station_id IN (${station:sqlstring})),\n      bounds AS (SELECT min(target_observed_at) lo,max(target_observed_at) hi FROM analytics.latest_evaluation_prediction),\n      hours AS (SELECT generate_series(lo,hi,interval '1 hour') time FROM bounds)\n      SELECT g.time, 'Thực đo' AS metric,a.actual_pm25 AS value FROM hours g LEFT JOIN subset a\n       ON a.target_observed_at=g.time AND a.model_id='persistence_history_0'\n       WHERE g.time>=to_timestamp(${__from}/1000.0) AND g.time<to_timestamp(${__to}/1000.0)\n      UNION ALL\n      SELECT g.time,'Giữ nguyên PM2.5 gần nhất',a.predicted_pm25 FROM hours g LEFT JOIN subset a\n       ON a.target_observed_at=g.time AND a.model_id='persistence_history_0'\n       WHERE g.time>=to_timestamp(${__from}/1000.0) AND g.time<to_timestamp(${__to}/1000.0)\n      UNION ALL\n      SELECT g.time,'Mô hình đang chọn',a.predicted_pm25 FROM hours g LEFT JOIN subset a\n       ON a.target_observed_at=g.time AND a.model_id IN (${model:sqlstring})\n       WHERE g.time>=to_timestamp(${__from}/1000.0) AND g.time<to_timestamp(${__to}/1000.0)\n      ORDER BY 1,2",
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "So sánh mô hình · toàn bộ tập test · MAE/RMSE nhỏ hơn tốt hơn",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 9
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "rawSql": "SELECT CASE m->>'family' WHEN 'persistence' THEN 'Giữ nguyên PM2.5 gần nhất' ELSE (m->>'family') || CASE m->>'feature_set' WHEN 'history' THEN ' · PM2.5 quá khứ' WHEN 'weather' THEN ' · PM2.5 + ERA5' ELSE ' · PM2.5 + ERA5 + cháy' END END AS \"Mô hình\",\n      CASE WHEN m->>'model_id'=r.report->>'selected_by_validation' THEN 'Chọn bằng validation' ELSE '' END AS \"Lựa chọn đã khóa\",\n      (m->'validation'->>'macro_mae')::float AS \"Validation MAE TB trạm\",\n      (m->'test'->>'mae')::float AS \"Test MAE\",(m->'test'->>'rmse')::float AS \"Test RMSE\",\n      (m->'test'->>'macro_mae')::float AS \"Test MAE TB trạm\",(m->'test'->>'rows')::int AS \"Số mẫu test\"\n      FROM analytics.evaluation_run r,jsonb_array_elements(r.report->'evaluated_models') m\n      WHERE r.evaluation_id=(SELECT evaluation_id FROM analytics.evaluation_run ORDER BY created_at DESC,evaluation_id DESC LIMIT 1) ORDER BY (m->'test'->>'macro_mae')::float",
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Sai số theo từng trạm · toàn bộ tập test",
+      "type": "table",
+      "gridPos": {
+        "x": 0,
+        "y": 24,
+        "w": 24,
+        "h": 8
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "rawSql": "SELECT s->>'station_id' AS \"Trạm\",CASE m->>'family' WHEN 'persistence' THEN 'Giữ nguyên PM2.5 gần nhất' ELSE (m->>'family') || CASE m->>'feature_set' WHEN 'history' THEN ' · PM2.5 quá khứ' WHEN 'weather' THEN ' · PM2.5 + ERA5' ELSE ' · PM2.5 + ERA5 + cháy' END END AS \"Mô hình\",\n      (s->>'rows')::int AS \"Số mẫu\",(s->>'mae')::float AS \"MAE\",(s->>'rmse')::float AS \"RMSE\"\n      FROM analytics.evaluation_run r,jsonb_array_elements(r.report->'evaluated_models') m,\n      jsonb_array_elements(m->'test'->'by_station') s\n      WHERE r.evaluation_id=(SELECT evaluation_id FROM analytics.evaluation_run ORDER BY created_at DESC,evaluation_id DESC LIMIT 1) AND (m->>'model_id' IN (${model:sqlstring}) OR m->>'model_id'='persistence_history_0')\n      ORDER BY 1,2",
+          "rawQuery": true,
+          "editorMode": "code",
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md",
+        "footer": {
+          "show": false
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Diễn giải kết quả",
+      "type": "text",
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 24,
+        "h": 5
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "mappings": [],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**Baseline:** MAE 10.388 µg/m³. **Lựa chọn từ validation:** MAE 11.120 µg/m³. MAE trung bình đều giữa các trạm tương ứng 9.603 và 10.375 µg/m³. Mô hình chưa vượt baseline trên test.  \nChênh lệch MAE trung bình trạm khi thêm cháy (không cháy trừ có cháy): RF: 0.095 µg/m³; XGB: 0.005 µg/m³. chưa đủ kết luận hiệu quả ổn định. Không lựa chọn lại mô hình dựa trên test này.  \n**Giới hạn:** 30 ngày, ba trạm đã biết; hai trạm AirGradient chưa đối chứng hiệu chuẩn. ERA5/FIRMS lịch sử chưa kiểm chứng sẵn có tại thời điểm dự báo. [Kết quả và mô hình trong MLflow](http://127.0.0.1:5000/#/experiments/2/runs/be2f99456758459e881cc9800358cb95)"
+      }
+    }
+  ],
+  "links": [
+    {
+      "title": "Dữ liệu quan sát",
+      "type": "link",
+      "url": "/d/ptdll-history-v1",
+      "targetBlank": false
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "station",
+        "label": "Trạm",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "wildfire-pm25-postgres"
+        },
+        "query": "SELECT DISTINCT p.station_id AS __value,s->>'station_name' AS __text\n      FROM analytics.latest_evaluation_prediction p\n      JOIN analytics.evaluation_run r ON r.evaluation_id=p.evaluation_id\n      JOIN analytics.gold_run g ON g.run_id=r.gold_run,\n      jsonb_array_elements(g.report->'station_sources') s WHERE s->>'station_id'=p.station_id ORDER BY 2",
+        "definition": "SELECT DISTINCT p.station_id AS __value,s->>'station_name' AS __text\n      FROM analytics.latest_evaluation_prediction p\n      JOIN analytics.evaluation_run r ON r.evaluation_id=p.evaluation_id\n      JOIN analytics.gold_run g ON g.run_id=r.gold_run,\n      jsonb_array_elements(g.report->'station_sources') s WHERE s->>'station_id'=p.station_id ORDER BY 2",
+        "refresh": 1,
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {
+          "text": "CMT8",
+          "value": "openaq:3276359"
+        }
+      },
+      {
+        "name": "model",
+        "label": "Mô hình thử nghiệm",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "wildfire-pm25-postgres"
+        },
+        "query": "SELECT m->>'model_id' AS __value,CASE m->>'family' WHEN 'persistence' THEN 'Giữ nguyên PM2.5 gần nhất' ELSE (m->>'family') || CASE m->>'feature_set' WHEN 'history' THEN ' · PM2.5 quá khứ' WHEN 'weather' THEN ' · PM2.5 + ERA5' ELSE ' · PM2.5 + ERA5 + cháy' END END AS __text FROM analytics.evaluation_run r,jsonb_array_elements(r.report->'evaluated_models') m WHERE r.evaluation_id=(SELECT evaluation_id FROM analytics.evaluation_run ORDER BY created_at DESC,evaluation_id DESC LIMIT 1) ORDER BY 2",
+        "definition": "SELECT m->>'model_id' AS __value,CASE m->>'family' WHEN 'persistence' THEN 'Giữ nguyên PM2.5 gần nhất' ELSE (m->>'family') || CASE m->>'feature_set' WHEN 'history' THEN ' · PM2.5 quá khứ' WHEN 'weather' THEN ' · PM2.5 + ERA5' ELSE ' · PM2.5 + ERA5 + cháy' END END AS __text FROM analytics.evaluation_run r,jsonb_array_elements(r.report->'evaluated_models') m WHERE r.evaluation_id=(SELECT evaluation_id FROM analytics.evaluation_run ORDER BY created_at DESC,evaluation_id DESC LIMIT 1) ORDER BY 2",
+        "refresh": 1,
+        "multi": false,
+        "includeAll": false,
+        "options": [],
+        "current": {
+          "text": "RF · PM2.5 + ERA5 + cháy",
+          "value": "RF_weather_fire_0"
+        }
+      }
+    ]
+  },
+  "id": 2
+}

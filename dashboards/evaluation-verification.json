@@ -1,0 +1,22 @@
+{
+  "url": "http://127.0.0.1:3000/d/ptdll-evaluation-v1/ptdll-c2b7-danh-gia-du-bao-hoi-cuu",
+  "evaluation_id": "3b73d464-3447-4faf-bb95-4188b33c9b89",
+  "prediction_rows": 2730,
+  "query_checks": [
+    {
+      "panel_id": 2,
+      "frames": 1,
+      "rows": 142
+    },
+    {
+      "panel_id": 3,
+      "frames": 1,
+      "rows": 7
+    },
+    {
+      "panel_id": 4,
+      "frames": 1,
+      "rows": 6
+    }
+  ]
+}

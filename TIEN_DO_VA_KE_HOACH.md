@@ -62,7 +62,16 @@ và chọn ba trạm (hai Việt Nam, một Thái Lan). Gold có 2.135 dòng, 2.
 1.931 dòng đủ thêm đặc trưng PM2.5 quá khứ. Đã nạp PostgreSQL vào schema `analytics`,
 đọc lại đối chiếu và chạy nạp lần hai không nhân bản. 24 kiểm thử đạt. Chi tiết tại
 [MONTHLY_HISTORY.md](MONTHLY_HISTORY.md). Bước trước mắt là dashboard dữ liệu thật;
-việc mở rộng nhiều tháng và đánh giá mô hình vẫn chưa hoàn thành.
+việc mở rộng nhiều tháng vẫn chưa hoàn thành.
+
+**Đã hoàn thành tiếp phần đánh giá thử nghiệm:** dashboard quan sát 13 phần đã được
+tạo. Đã huấn luyện RF/XGB, so sánh bảy biến thể trên 390 mẫu test có chia thời gian
+và loại nhãn vượt biên. RF có cháy được chọn bằng validation nhưng MAE test 11,120
+µg/m³, kém baseline giữ nguyên PM2.5 (10,388). Đã lưu vào MLflow, kiểm chứng tải lại
+mô hình và tạo trang Grafana đánh giá riêng. Chưa triển khai dự báo chính thức.
+Chi tiết tại [MODEL_EVALUATION.md](MODEL_EVALUATION.md). 28 kiểm thử đạt; bản sao S3
+`backups/s3-20261016T150613Z` giữ 221 object. Các database PostgreSQL vẫn cần quy
+trình backup/restore đầy đủ trong bước vận hành tiếp theo.
 
 1. **Mở rộng lịch sử và trạm đạt chất lượng.** Khảo sát nguồn theo ngày trước khi tải
    hàng loạt; thí điểm ít nhất 30 ngày, sau đó mở rộng nhiều tháng và nhiều trạm.

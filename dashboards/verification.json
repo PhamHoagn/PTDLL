@@ -1,0 +1,122 @@
+{
+  "url": "http://127.0.0.1:3000/d/ptdll-history-v1/ptdll-c2b7-pm2-5-and-diem-nong-ve-tinh",
+  "uid": "ptdll-history-v1",
+  "version": 1,
+  "panels": 13,
+  "query_checks": [
+    {
+      "panel_id": 2,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 3,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 4,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 5,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 6,
+      "frames": 1,
+      "rows": 3
+    },
+    {
+      "panel_id": 7,
+      "frames": 1,
+      "rows": 720
+    },
+    {
+      "panel_id": 8,
+      "frames": 1,
+      "rows": 720
+    },
+    {
+      "panel_id": 9,
+      "frames": 1,
+      "rows": 720
+    },
+    {
+      "panel_id": 10,
+      "frames": 1,
+      "rows": 720
+    },
+    {
+      "panel_id": 11,
+      "frames": 1,
+      "rows": 720
+    },
+    {
+      "panel_id": 12,
+      "frames": 1,
+      "rows": 3
+    }
+  ],
+  "single_station_one_day_checks": [
+    {
+      "panel_id": 2,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 3,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 4,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 5,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 6,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 7,
+      "frames": 1,
+      "rows": 24
+    },
+    {
+      "panel_id": 8,
+      "frames": 1,
+      "rows": 24
+    },
+    {
+      "panel_id": 9,
+      "frames": 1,
+      "rows": 24
+    },
+    {
+      "panel_id": 10,
+      "frames": 1,
+      "rows": 24
+    },
+    {
+      "panel_id": 11,
+      "frames": 1,
+      "rows": 24
+    },
+    {
+      "panel_id": 12,
+      "frames": 1,
+      "rows": 1
+    }
+  ],
+  "default_from_utc": "2026-09-11T00:00:00+00:00",
+  "default_to_utc": "2026-10-11T00:00:00+00:00"
+}

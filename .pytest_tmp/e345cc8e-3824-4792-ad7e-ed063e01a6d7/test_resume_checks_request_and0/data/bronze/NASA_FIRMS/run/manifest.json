@@ -1,0 +1,1 @@
+{"batch_id": "previous", "status": "partial", "options": {"purpose": "historical_gold"}, "files": [{"name": "data.csv", "params": {"sensor": "VIIRS_NOAA20_NRT", "start_date": "2026-10-07", "days": 1, "bbox": "90,-12,142,29"}, "sha256": "8f64c5e365050c3bb03bf8a36720c10dfaed7b38451048caa854c758fbfc0085", "ingested_at": "2026-10-16T00:00:00Z"}]}
