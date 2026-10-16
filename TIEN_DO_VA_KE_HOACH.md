@@ -11,9 +11,11 @@ trong `.venv`, các dịch vụ chạy trong Docker. Chưa cần thêm một má
 Điểm tốt là dữ liệu gốc được giữ nguyên, có checksum, batch, phiên bản Silver và bản
 sao S3. Những giá trị coverage bất thường và khí tượng thiếu được ghi nhận, không
 tự sửa thành hợp lệ. Điểm yếu hiện tại là số trạm và độ dài chuỗi thời gian còn nhỏ;
-đã có nhiều thành phần hạ tầng nhưng chưa có dashboard nghiệp vụ hay mô hình được đánh giá.
+đã có dashboard dữ liệu thật và đánh giá mô hình hồi cứu, nhưng mô hình được chọn
+chưa vượt baseline trên tập test và chưa sẵn sàng dự báo chính thức.
 
-Ưu tiên tiếp theo là hoàn thành một luồng dữ liệu thật từ đầu đến cuối. Chưa mở rộng
+Luồng dữ liệu thật từ thu thập đến dashboard và đánh giá đã chạy được. Cần củng cố
+khả năng phục hồi, mở rộng chuỗi lịch sử và đánh giá ngoài mẫu. Chưa mở rộng
 Kafka/MongoDB/Spark chỉ để tăng số công nghệ. Nếu tiêu chí chấm trong tài liệu yêu cầu
 Spark/Sedona, cần bổ sung và đo hiệu năng sau khi quy tắc ghép đã được kiểm chứng trên lô nhỏ.
 
@@ -70,8 +72,16 @@ và loại nhãn vượt biên. RF có cháy được chọn bằng validation n
 µg/m³, kém baseline giữ nguyên PM2.5 (10,388). Đã lưu vào MLflow, kiểm chứng tải lại
 mô hình và tạo trang Grafana đánh giá riêng. Chưa triển khai dự báo chính thức.
 Chi tiết tại [MODEL_EVALUATION.md](MODEL_EVALUATION.md). 28 kiểm thử đạt; bản sao S3
-`backups/s3-20261016T150613Z` giữ 221 object. Các database PostgreSQL vẫn cần quy
-trình backup/restore đầy đủ trong bước vận hành tiếp theo.
+`backups/s3-20261016T150613Z` giữ 221 object.
+
+**Đã bổ sung và chạy kiểm thử phục hồi:** hai database được nạp vào PostgreSQL
+cô lập, so sánh toàn bộ bảng ứng dụng bằng số dòng và checksum: `wildfire_pm25`
+có 10 bảng / 7.087 dòng; `mlflow` có 34 bảng / 367 dòng. Extension, sequence và
+hypertable cũng khớp. Bản SQLite Grafana phục hồi có 84 bảng khớp, giữ cả hai
+dashboard. Bản sao S3 mới có 221 object được kiểm chứng checksum. Container thử
+đã dọn, dịch vụ chính vẫn hoạt động. Hướng dẫn: [BACKUP_RESTORE.md](BACKUP_RESTORE.md).
+Chưa thử dựng lại toàn bộ Grafana/S3 trên máy khác, chưa lập lịch và chưa có bản sao
+ngoài ổ D; không coi việc kiểm tra riêng database là phục hồi thảm họa hoàn chỉnh.
 
 1. **Mở rộng lịch sử và trạm đạt chất lượng.** Khảo sát nguồn theo ngày trước khi tải
    hàng loạt; thí điểm ít nhất 30 ngày, sau đó mở rộng nhiều tháng và nhiều trạm.

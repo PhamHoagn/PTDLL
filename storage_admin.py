@@ -42,6 +42,7 @@ def snapshot():
                                              'metadata': response.get('Metadata', {})})
     (dest / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
     print(f"BACKUP {dest} buckets={len(manifest['buckets'])} objects={len(manifest['objects'])}")
+    return dest
 
 
 def restore(folder):
