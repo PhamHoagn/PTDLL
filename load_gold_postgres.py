@@ -1,6 +1,8 @@
 """Publish a verified version of retrospective Gold for SQL/Grafana consumers."""
 import hashlib
+import argparse
 import json
+import uuid
 
 import pandas as pd
 import psycopg
@@ -42,7 +44,10 @@ CREATE OR REPLACE VIEW analytics.latest_station_hour AS
 
 
 def main():
-    path = max((ROOT / 'data/gold').glob('*/report.json'), key=lambda p: p.stat().st_mtime)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--gold-run', type=uuid.UUID)
+    args = parser.parse_args()
+    path = (ROOT / 'data/gold' / str(args.gold_run) / 'report.json') if args.gold_run else max((ROOT / 'data/gold').glob('*/report.json'), key=lambda p: p.stat().st_mtime)
     report = json.loads(path.read_text(encoding='utf-8'))
     data_path = path.parent / 'station_hour_features.parquet'
     digest = hashlib.sha256(data_path.read_bytes()).hexdigest()

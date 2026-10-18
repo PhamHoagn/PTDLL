@@ -1,5 +1,6 @@
 """Build explicit full-month alignment without shrinking it to the shortest station."""
 import hashlib
+import argparse
 import html
 import json
 import uuid
@@ -28,7 +29,10 @@ def align_month(air, weather, sensors, start, end):
 
 
 def main():
-    history_path = max((ROOT / 'data/history').glob('*/report.json'), key=lambda p: p.stat().st_mtime)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--history-run', type=uuid.UUID)
+    args = parser.parse_args()
+    history_path = (ROOT / 'data/history' / str(args.history_run) / 'report.json') if args.history_run else max((ROOT / 'data/history').glob('*/report.json'), key=lambda p: p.stat().st_mtime)
     history = json.loads(history_path.read_text(encoding='utf-8'))
     source_report = max((ROOT / 'data/silver').glob('*/quality_report.json'), key=lambda p: p.stat().st_mtime)
     silver_report = json.loads(source_report.read_text(encoding='utf-8'))
@@ -90,7 +94,7 @@ def main():
 {table}<p>Tổng {len(strict)} dòng đạt tiêu chí; {report['exact_3h_target_rows']} target đúng t+3 giờ.</p>
 <p>Mỗi trạm được đánh giá trên toàn bộ {expected} giờ. Không thu hẹp cửa sổ để che giờ thiếu, không nội suy PM2.5.
 ERA5 là tái phân tích hồi cứu. Hai trạm Việt Nam từ AirGradient; chất lượng metadata và độ đầy đủ không chứng minh độ chính xác đã được hiệu chuẩn.</p>
-<p>Khảo sát chín trạm chỉ là mẫu có giới hạn, không đại diện toàn Đông Nam Á. Trạm có tọa độ không khớp quốc gia bị loại khỏi lựa chọn.</p></html>'''
+<p>Lựa chọn trạm là mẫu có giới hạn, không đại diện toàn Đông Nam Á. Trạm có tọa độ không khớp quốc gia bị loại khỏi lựa chọn.</p></html>'''
     (output / 'report.html').write_text(page, encoding='utf-8')
     print(f'MONTH_ALIGNMENT rows={len(strict)} target_rows={report["exact_3h_target_rows"]} stations={len(summary)}', flush=True)
     print(f'REPORT {output / "report.html"}', flush=True)

@@ -1,0 +1,22 @@
+{
+  "checked_at_utc": "2026-10-16T16:48:31.849677+00:00",
+  "status": "passed",
+  "gold_run": "cce44436-084d-4777-bb3c-ef8961b210b6",
+  "latest_rows": 5672,
+  "by_station": {
+    "openaq:135": 1360,
+    "openaq:3276359": 2156,
+    "openaq:6123215": 2156
+  },
+  "history_dashboard_version": 3,
+  "history_time": {
+    "from": "2026-07-13T00:00:00+00:00",
+    "to": "2026-10-11T00:00:00+00:00"
+  },
+  "evaluation_rows_preserved": 2730,
+  "evaluation_panels": 5,
+  "mlflow_parent_status": "FINISHED",
+  "backup_restore_report": "D:\\PTDLL\\backups\\system-20261016T163926Z-e0c457\\restore-check-30c6bd2ceb2b.json",
+  "s3_snapshot_objects": 311,
+  "scope": "Read-only serving checks after backup restart; no new model training"
+}

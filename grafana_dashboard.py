@@ -106,8 +106,8 @@ def build_dashboard(start, end, created):
       FROM analytics.latest_station_hour h JOIN sources s USING(station_id)
       WHERE h.station_id IN (${station:sqlstring})
       GROUP BY s.station_name,h.country_code,s.provider ORDER BY h.country_code,s.station_name'''
-    p = panel(12, 'Độ phủ toàn bộ lô 30 ngày · không phụ thuộc bộ lọc thời gian', 'table', 0, 33, 24, 8, quality,
-              description='Giờ hợp lệ là số dòng Gold có PM2.5 và ERA5 đạt quy tắc dự án. Độ đầy đủ không chứng minh độ chính xác cảm biến.')
+    p = panel(12, 'Độ phủ toàn bộ lô lịch sử · không phụ thuộc bộ lọc thời gian', 'table', 0, 33, 24, 8, quality,
+              description='Giờ hợp lệ là số dòng Gold có PM2.5 và ERA5 đạt quy tắc dự án. Giờ thiếu gồm cả đợt bị loại do không đạt ngưỡng độ phủ; không đồng nghĩa toàn bộ là cảm biến không đo. Độ đầy đủ không chứng minh độ chính xác cảm biến.')
     p['options'] = {'showHeader': True, 'cellHeight': 'md', 'footer': {'show': False}}
     panels.append(p)
     p = panel(13, 'Nguồn dữ liệu & cách đọc', 'text', 0, 41, 24, 5)
@@ -191,12 +191,13 @@ def main():
         start, last = conn.execute('SELECT min(observed_at),max(observed_at) FROM analytics.latest_station_hour').fetchone()
         created = conn.execute('SELECT created_at FROM analytics.gold_run ORDER BY created_at DESC,run_id DESC LIMIT 1').fetchone()[0]
         stations = [r[0] for r in conn.execute('SELECT DISTINCT station_id FROM analytics.latest_station_hour ORDER BY station_id').fetchall()]
+        subset_start = conn.execute('SELECT min(observed_at) FROM analytics.latest_station_hour WHERE station_id=%s', (stations[0],)).fetchone()[0] if stations else None
     if not stations:
         raise ValueError('no_gold_data')
     end = last+timedelta(hours=1)
     dashboard = build_dashboard(start,end,created)
     checks = verify(client,url,dashboard,stations,start,end)
-    subset_checks = verify(client,url,dashboard,[stations[0]],start,start+timedelta(days=1))
+    subset_checks = verify(client,url,dashboard,[stations[0]],subset_start,subset_start+timedelta(days=1))
     existing = client.get(url+f'/api/dashboards/uid/{UID}', timeout=15)
     if existing.status_code == 200:
         previous = existing.json()
@@ -207,6 +208,7 @@ def main():
         (folder/f'{UID}-v{previous["dashboard"]["version"]}.json').write_text(json.dumps(previous,ensure_ascii=False,indent=2),encoding='utf-8')
         dashboard['id'] = previous['dashboard']['id']
         dashboard['version'] = previous['dashboard']['version']
+        dashboard['links'] = previous['dashboard'].get('links', [])
     elif existing.status_code != 404:
         existing.raise_for_status()
     response = client.post(url+'/api/dashboards/db', json={'dashboard': dashboard, 'overwrite': False,
@@ -222,6 +224,7 @@ def main():
     (output/'ptdll-history.json').write_text(json.dumps(saved,ensure_ascii=False,indent=2),encoding='utf-8')
     report = {'url': url+response.json()['url'], 'uid': UID, 'version': saved['version'],
               'panels': len(saved['panels']), 'query_checks': checks, 'single_station_one_day_checks': subset_checks,
+              'single_station_check': {'station_id': stations[0], 'from_utc': subset_start.isoformat()},
               'default_from_utc': start.isoformat(), 'default_to_utc': end.isoformat()}
     (output/'verification.json').write_text(json.dumps(report,indent=2),encoding='utf-8')
     print(json.dumps(report,indent=2),flush=True)

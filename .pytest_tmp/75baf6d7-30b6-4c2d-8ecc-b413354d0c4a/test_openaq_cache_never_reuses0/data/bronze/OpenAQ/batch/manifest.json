@@ -1,0 +1,1 @@
+{"status": "succeeded", "batch_id": "b", "files": [{"endpoint": "https://api.openaq.org/v3/sensors/1/hours", "params": {"page": 1}, "ingested_at": "2026-10-16", "name": "hours.json", "sha256": "unused"}]}

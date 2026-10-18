@@ -69,10 +69,15 @@ không được coi là bản đã kiểm chứng. Không có chức năng tự 
 
 ## Khả năng bảo vệ hiện tại
 
-Kết quả chạy ngày 16/10/2026: PostgreSQL `wildfire_pm25` khớp 10 bảng / 7.087 dòng;
+Kết quả mới nhất ngày 16/10/2026, sau khi nạp Gold 90 ngày:
+PostgreSQL `wildfire_pm25` khớp 10 bảng / 12.839 dòng;
 `mlflow` khớp 34 bảng / 367 dòng. SQLite Grafana khớp cả 84 bảng và có hai dashboard
-`ptdll-history-v1`, `ptdll-evaluation-v1`. Bốn bucket S3 có 221 object khớp checksum.
+`ptdll-history-v1`, `ptdll-evaluation-v1`. Bốn bucket S3 có 311 object khớp checksum.
 Các con số là của bản kiểm chứng này, không phải điều kiện cố định cho lần sau.
+
+Bản system: `backups/system-20261016T163926Z-e0c457`.
+Bản S3 đi kèm: `backups/s3-20261016T163941Z`.
+Kết quả: `restore-check-30c6bd2ceb2b.json` trong thư mục system.
 
 Backup đang nằm trên cùng ổ D với dự án: bảo vệ trước lỗi sửa/xóa logic, nhưng
 không bảo vệ nếu hỏng hoặc mất ổ D. Để hoàn thiện, cần lưu bản sao trên thiết bị

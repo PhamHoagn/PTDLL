@@ -49,12 +49,15 @@ Tên service `minio` được giữ để tương thích cấu hình nội bộ;
 không phải MinIO. Volume LocalStack cũ vẫn được giữ để có thể khôi phục.
 
 Hướng dẫn Python: [PYTHON_SETUP.md](PYTHON_SETUP.md).
+Hướng dẫn chạy dự án trên Windows: [HUONG_DAN_CHAY_DU_AN.md](HUONG_DAN_CHAY_DU_AN.md).
+Báo cáo triển khai chi tiết: [BAO_CAO_CHI_TIET_PTDLL_2026_10_16.md](BAO_CAO_CHI_TIET_PTDLL_2026_10_16.md).
 Hướng dẫn thu thập dữ liệu: [INGESTION.md](INGESTION.md).
 Hướng dẫn Silver: [SILVER.md](SILVER.md).
 Kiểm tra coverage và ghép khí tượng lịch sử: [HISTORICAL_DATA.md](HISTORICAL_DATA.md).
 Gold thử nghiệm và định nghĩa đặc trưng: [GOLD.md](GOLD.md).
 Nhận xét, kết quả và kế hoạch tiếp theo: [TIEN_DO_VA_KE_HOACH.md](TIEN_DO_VA_KE_HOACH.md).
 Mở rộng 30 ngày và serving PostgreSQL: [MONTHLY_HISTORY.md](MONTHLY_HISTORY.md).
+Mở rộng lịch sử 90 ngày và giới hạn đánh giá mới: [EXPANDED_HISTORY.md](EXPANDED_HISTORY.md).
 Đánh giá mô hình trước 3 giờ và kết quả MLflow: [MODEL_EVALUATION.md](MODEL_EVALUATION.md).
 Sao lưu PostgreSQL, MLflow, Grafana và kiểm tra phục hồi: [BACKUP_RESTORE.md](BACKUP_RESTORE.md).
 

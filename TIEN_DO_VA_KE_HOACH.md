@@ -2,6 +2,24 @@
 
 Cập nhật ngày 16/10/2026. Đây là hệ thống đang phát triển, chưa phải bản hoàn thiện.
 
+**Bổ sung mới nhất — vận hành:** `monitor_system.py` đã chạy thật, 6/6 nhóm kiểm
+tra đạt; tạo HTML/JSON tiếng Việt dưới `data/operations`. Thêm 11 kiểm thử, toàn
+bộ suite hiện tại 47 kiểm thử đạt. `pyproject.toml` ngăn pytest quét nhầm bản mã
+nguồn trong backup. Chưa cài lịch chạy nền, chưa gửi cảnh báo hoặc thay đổi dữ
+liệu/mô hình. Backup cũ chưa chứa mã giám sát mới. Xem mục 19 của báo cáo chi tiết
+và mục 11 hướng dẫn chạy để sử dụng lệnh và hiểu giới hạn.
+
+**Trạng thái mới nhất:** đã tạo Gold 90 ngày (13/07–10/10/2026), run
+`cce44436-084d-4777-bb3c-ef8961b210b6`, gồm 5.672 dòng, 5.613 nhãn đúng t+3 giờ,
+5.088 dòng đủ lịch sử và nhãn. Hai trạm Việt Nam đạt độ phủ toàn kỳ; Thái Lan chỉ
+có hai đợt được đưa vào Gold. 36 kiểm thử đạt. Đã nạp đủ 5.672 dòng vào PostgreSQL,
+đọc lại đối chiếu và nạp lại không nhân bản. Dashboard phiên bản 3 phục vụ 90 ngày,
+11 truy vấn toàn lô và 11 truy vấn một trạm/ngày đều đạt. Đã kiểm chứng 144 tệp
+Bronze local/S3; backup mới có 311 object, phục hồi database và SQLite Grafana đạt.
+Trở ngại hạn mức của phiên trước đã được giải quyết. Dự án và tài liệu ở `D:\PTDLL`.
+Báo cáo: [BAO_CAO_CHI_TIET_PTDLL_2026_10_16.md](BAO_CAO_CHI_TIET_PTDLL_2026_10_16.md).
+Hướng dẫn chạy: [HUONG_DAN_CHAY_DU_AN.md](HUONG_DAN_CHAY_DU_AN.md).
+
 ## Nhận xét
 
 Hướng đi phù hợp: kiểm chứng dữ liệu thực trước, sau đó mới xây đặc trưng, dashboard
@@ -64,7 +82,7 @@ và chọn ba trạm (hai Việt Nam, một Thái Lan). Gold có 2.135 dòng, 2.
 1.931 dòng đủ thêm đặc trưng PM2.5 quá khứ. Đã nạp PostgreSQL vào schema `analytics`,
 đọc lại đối chiếu và chạy nạp lần hai không nhân bản. 24 kiểm thử đạt. Chi tiết tại
 [MONTHLY_HISTORY.md](MONTHLY_HISTORY.md). Bước trước mắt là dashboard dữ liệu thật;
-việc mở rộng nhiều tháng vẫn chưa hoàn thành.
+đợt này là mốc lịch sử, được cập nhật bằng kết quả 90 ngày ở đầu tài liệu.
 
 **Đã hoàn thành tiếp phần đánh giá thử nghiệm:** dashboard quan sát 13 phần đã được
 tạo. Đã huấn luyện RF/XGB, so sánh bảy biến thể trên 390 mẫu test có chia thời gian
@@ -74,11 +92,11 @@ mô hình và tạo trang Grafana đánh giá riêng. Chưa triển khai dự b�
 Chi tiết tại [MODEL_EVALUATION.md](MODEL_EVALUATION.md). 28 kiểm thử đạt; bản sao S3
 `backups/s3-20261016T150613Z` giữ 221 object.
 
-**Đã bổ sung và chạy kiểm thử phục hồi:** hai database được nạp vào PostgreSQL
+**Đã bổ sung và chạy kiểm thử phục hồi trước mở rộng:** hai database được nạp vào PostgreSQL
 cô lập, so sánh toàn bộ bảng ứng dụng bằng số dòng và checksum: `wildfire_pm25`
 có 10 bảng / 7.087 dòng; `mlflow` có 34 bảng / 367 dòng. Extension, sequence và
 hypertable cũng khớp. Bản SQLite Grafana phục hồi có 84 bảng khớp, giữ cả hai
-dashboard. Bản sao S3 mới có 221 object được kiểm chứng checksum. Container thử
+dashboard. Bản sao S3 ở đợt đó có 221 object được kiểm chứng checksum. Container thử
 đã dọn, dịch vụ chính vẫn hoạt động. Hướng dẫn: [BACKUP_RESTORE.md](BACKUP_RESTORE.md).
 Chưa thử dựng lại toàn bộ Grafana/S3 trên máy khác, chưa lập lịch và chưa có bản sao
 ngoài ổ D; không coi việc kiểm tra riêng database là phục hồi thảm họa hoàn chỉnh.

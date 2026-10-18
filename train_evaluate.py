@@ -125,6 +125,8 @@ def main():
     args = parser.parse_args()
     gold_dir = ROOT/'data/gold'/str(uuid.UUID(args.gold_run))
     source_report = json.loads((gold_dir/'report.json').read_text(encoding='utf-8'))
+    if source_report.get('source_gold_runs'):
+        raise ValueError('expanded_gold_requires_new_evaluation_protocol_not_30_day_pilot')
     path = gold_dir/'station_hour_features.parquet'
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     if digest != source_report['files'][0]['sha256']:

@@ -1,11 +1,13 @@
 """Collect ERA5 and FIRMS for quality-selected stations over an explicit audited month."""
 import csv
+import argparse
 import hashlib
 import io
 import json
 import math
 from datetime import date, timedelta
 from urllib.parse import urlencode
+from uuid import UUID
 
 import psycopg
 from dotenv import dotenv_values
@@ -40,7 +42,10 @@ def cache(source, params, suffix):
 
 
 def main():
-    report_path = max((ROOT / 'data/history').glob('*/report.json'), key=lambda p: p.stat().st_mtime)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--history-run', type=UUID)
+    args = parser.parse_args()
+    report_path = (ROOT / 'data/history' / str(args.history_run) / 'report.json') if args.history_run else max((ROOT / 'data/history').glob('*/report.json'), key=lambda p: p.stat().st_mtime)
     report = json.loads(report_path.read_text(encoding='utf-8'))
     targets = [item for item in report['sensors'] if item['eligible_for_expanded_pilot']]
     if not targets or len(targets) > 9 or report['survey_status'] != 'succeeded':

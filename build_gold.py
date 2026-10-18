@@ -1,5 +1,6 @@
 """Build a retrospective, audited station-hour feature sample (not a trained model)."""
 import hashlib
+import argparse
 import json
 import uuid
 from pathlib import Path
@@ -73,15 +74,21 @@ def add_pm25_history(frame):
 
 
 def main():
-    quality_path = max((ROOT / 'data/quality').glob('*/report.json'), key=lambda p: p.stat().st_mtime)
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--quality-run', type=uuid.UUID)
+    parser.add_argument('--fire-batch', type=uuid.UUID)
+    args = parser.parse_args()
+    quality_path = (ROOT / 'data/quality' / str(args.quality_run) / 'report.json') if args.quality_run else max((ROOT / 'data/quality').glob('*/report.json'), key=lambda p: p.stat().st_mtime)
     quality = json.loads(quality_path.read_text(encoding='utf-8'))
     candidates = pd.read_parquet(quality_path.parent / 'strict_quality_candidates.parquet')
-    silver_path = max((ROOT / 'data/silver').glob('*/quality_report.json'), key=lambda p: p.stat().st_mtime)
+    silver_path = (ROOT / 'data/silver' / str(uuid.UUID(quality['silver_run'])) / 'quality_report.json') if quality.get('silver_run') else max((ROOT / 'data/silver').glob('*/quality_report.json'), key=lambda p: p.stat().st_mtime)
     silver = json.loads(silver_path.read_text(encoding='utf-8'))
     manifests = []
     for path in (ROOT / 'data/bronze/NASA_FIRMS').rglob('manifest.json'):
         manifest = json.loads(path.read_text(encoding='utf-8'))
         if manifest['status'] == 'succeeded' and manifest['options'].get('purpose') == 'historical_gold':
+            if args.fire_batch and manifest['batch_id'] != str(args.fire_batch):
+                continue
             manifests.append((path, manifest))
     if not manifests or candidates.empty:
         raise ValueError('missing_historical_fire_or_quality_candidates')

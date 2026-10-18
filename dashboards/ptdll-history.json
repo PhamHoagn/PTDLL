@@ -2,6 +2,14 @@
   "editable": true,
   "graphTooltip": 1,
   "id": 1,
+  "links": [
+    {
+      "targetBlank": false,
+      "title": "Đánh giá dự báo hồi cứu",
+      "type": "link",
+      "url": "/d/ptdll-evaluation-v1"
+    }
+  ],
   "panels": [
     {
       "description": "",
@@ -32,7 +40,7 @@
       },
       "id": 1,
       "options": {
-        "content": "**Quan sát lịch sử · 11/09/2026 – 10/10/2026 · UTC**  \nChọn trạm, bán kính và thời gian ở phía trên. Đường biểu diễn để trống khi thiếu giờ đo. **Chưa có dự báo mô hình.** Điểm nóng là lần phát hiện vệ tinh, không phải số vụ cháy độc lập.",
+        "content": "**Quan sát lịch sử · 13/07/2026 – 10/10/2026 · UTC**  \nChọn trạm, bán kính và thời gian ở phía trên. Đường biểu diễn để trống khi thiếu giờ đo. **Chưa có dự báo mô hình.** Điểm nóng là lần phát hiện vệ tinh, không phải số vụ cháy độc lập.",
         "mode": "markdown"
       },
       "title": "PM2.5 & điểm nóng vệ tinh · Dữ liệu lịch sử",
@@ -764,7 +772,7 @@
         "type": "grafana-postgresql-datasource",
         "uid": "wildfire-pm25-postgres"
       },
-      "description": "Giờ hợp lệ là số dòng Gold có PM2.5 và ERA5 đạt quy tắc dự án. Độ đầy đủ không chứng minh độ chính xác cảm biến.",
+      "description": "Giờ hợp lệ là số dòng Gold có PM2.5 và ERA5 đạt quy tắc dự án. Giờ thiếu gồm cả đợt bị loại do không đạt ngưỡng độ phủ; không đồng nghĩa toàn bộ là cảm biến không đo. Độ đầy đủ không chứng minh độ chính xác cảm biến.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -811,7 +819,7 @@
           "refId": "A"
         }
       ],
-      "title": "Độ phủ toàn bộ lô 30 ngày · không phụ thuộc bộ lọc thời gian",
+      "title": "Độ phủ toàn bộ lô lịch sử · không phụ thuộc bộ lọc thời gian",
       "type": "table"
     },
     {
@@ -843,7 +851,7 @@
       },
       "id": 13,
       "options": {
-        "content": "**Phiên bản dữ liệu:** 16/10/2026 10:28 UTC. Các biểu đồ hiển thị lô Gold nạp gần nhất, không phải cập nhật trực tiếp.  \n**PM2.5:** OpenAQ — CMT8: AirGradient / Thomas Versteeg (CC BY 4.0); OceanPark: AirGradient / srgillo (CC BY 4.0); Prabadang: Air4Thai. Hai trạm AirGradient chưa được đối chứng hiệu chuẩn trong dự án.  \n**Khí tượng:** ERA5 qua Open-Meteo (tái phân tích hồi cứu). **Điểm nóng:** NASA FIRMS NOAA-20/21. Điểm nóng có thể là cùng khu vực được nhiều vệ tinh phát hiện; ảnh hưởng mây và thời điểm bay qua. Ba trạm không đại diện toàn khu vực.  \n[OpenAQ](https://openaq.org/) · [Open-Meteo](https://open-meteo.com/) · [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/)",
+        "content": "**Phiên bản dữ liệu:** 16/10/2026 15:52 UTC. Các biểu đồ hiển thị lô Gold nạp gần nhất, không phải cập nhật trực tiếp.  \n**PM2.5:** OpenAQ — CMT8: AirGradient / Thomas Versteeg (CC BY 4.0); OceanPark: AirGradient / srgillo (CC BY 4.0); Prabadang: Air4Thai. Hai trạm AirGradient chưa được đối chứng hiệu chuẩn trong dự án.  \n**Khí tượng:** ERA5 qua Open-Meteo (tái phân tích hồi cứu). **Điểm nóng:** NASA FIRMS NOAA-20/21. Điểm nóng có thể là cùng khu vực được nhiều vệ tinh phát hiện; ảnh hưởng mây và thời điểm bay qua. Ba trạm không đại diện toàn khu vực.  \n[OpenAQ](https://openaq.org/) · [Open-Meteo](https://open-meteo.com/) · [NASA FIRMS](https://firms.modaps.eosdis.nasa.gov/)",
         "mode": "markdown"
       },
       "title": "Nguồn dữ liệu & cách đọc",
@@ -911,11 +919,11 @@
     ]
   },
   "time": {
-    "from": "2026-09-11T00:00:00+00:00",
+    "from": "2026-07-13T00:00:00+00:00",
     "to": "2026-10-11T00:00:00+00:00"
   },
   "timezone": "utc",
   "title": "PTDLL · PM2.5 & điểm nóng vệ tinh",
   "uid": "ptdll-history-v1",
-  "version": 1
+  "version": 3
 }

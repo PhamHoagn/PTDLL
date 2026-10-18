@@ -1,7 +1,7 @@
 {
   "url": "http://127.0.0.1:3000/d/ptdll-history-v1/ptdll-c2b7-pm2-5-and-diem-nong-ve-tinh",
   "uid": "ptdll-history-v1",
-  "version": 1,
+  "version": 3,
   "panels": 13,
   "query_checks": [
     {
@@ -32,27 +32,27 @@
     {
       "panel_id": 7,
       "frames": 1,
-      "rows": 720
+      "rows": 2160
     },
     {
       "panel_id": 8,
       "frames": 1,
-      "rows": 720
+      "rows": 2160
     },
     {
       "panel_id": 9,
       "frames": 1,
-      "rows": 720
+      "rows": 2160
     },
     {
       "panel_id": 10,
       "frames": 1,
-      "rows": 720
+      "rows": 2160
     },
     {
       "panel_id": 11,
       "frames": 1,
-      "rows": 720
+      "rows": 2160
     },
     {
       "panel_id": 12,
@@ -117,6 +117,10 @@
       "rows": 1
     }
   ],
-  "default_from_utc": "2026-09-11T00:00:00+00:00",
+  "single_station_check": {
+    "station_id": "openaq:135",
+    "from_utc": "2026-08-12T00:00:00+00:00"
+  },
+  "default_from_utc": "2026-07-13T00:00:00+00:00",
   "default_to_utc": "2026-10-11T00:00:00+00:00"
 }
