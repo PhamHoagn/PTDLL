@@ -1,5 +1,7 @@
 # Hướng dẫn chạy dự án PTDLL trên Windows
 
+> Hướng đề tài mới từ 30/10/2026 là dự báo điểm nóng cháy theo ô lưới. Sau khi dịch vụ sẵn sàng, launcher mở [dashboard điểm nóng 24 giờ](http://127.0.0.1:3000/d/ptdll-wildfire-v1) nếu đã công bố. Xem [pipeline mới](docs/DU_BAO_CHAY_RUNG.md) để tạo dữ liệu/model/dự báo. Phần hướng dẫn bên dưới giữ thao tác vận hành và các dashboard PM2.5 của giai đoạn trước.
+
 Cập nhật ngày 16/10/2026. Dự án đang ở `D:\PTDLL`. Hướng dẫn này dùng môi trường
 đã cài trên máy của bạn, không yêu cầu cài lại Python, Docker hay mở máy ảo riêng.
 
@@ -8,6 +10,21 @@ Gold. Trang đánh giá mô hình vẫn là thí nghiệm 30 ngày đã thực h
 Chưa có dự báo trực tiếp hoặc lịch tự cập nhật dữ liệu.
 
 ## 1 Cách mở nhanh để xem dự án
+
+### Cách nhanh nhất: một lệnh duy nhất
+
+Nếu Docker Desktop đã được cài và `.venv` đã có, mở PowerShell rồi chạy:
+
+```powershell
+cd D:\PTDLL
+.\CHAY_DU_AN.cmd
+```
+
+Script tự mở Docker Desktop khi cần, khởi động các dịch vụ, chờ chúng sẵn sàng, nạp
+Gold mới nhất vào PostgreSQL, xuất bản dashboard nếu chưa có, chạy kiểm tra môi
+trường và mở dashboard. Chạy lại không nhân bản dữ liệu. Dừng hệ thống (giữ nguyên
+volume) bằng `.\CHAY_DU_AN.cmd -Stop`. Các bước thủ công bên dưới chỉ cần thiết khi
+bạn muốn kiểm soát từng bước hoặc xử lý sự cố.
 
 ### Bước 1 Mở Docker Desktop
 
@@ -77,14 +94,14 @@ không trùng thời gian dữ liệu và biểu đồ có thể rỗng.
 
 Các nội dung chính:
 
-| Nội dung | Ý nghĩa |
-|---|---|
-| Giờ đo, số trạm, PM2.5 trung bình | Tổng hợp trong bộ lọc hiện tại |
-| Bản đồ | Vị trí trạm, màu theo PM2.5 trung bình, không phải AQI |
-| Đường PM2.5 | Giá trị theo giờ; khoảng trống là không có dòng Gold |
-| Điểm nóng 25/50/100 km | Lần phát hiện vệ tinh trong 24 giờ trước cutoff |
-| Nhiệt độ, gió, độ ẩm | ERA5 hồi cứu, không phải cảm biến thời tiết tại trạm |
-| Bảng độ phủ | Độ đầy đủ trên toàn lô 90 ngày, không đổi theo time picker |
+| Nội dung                              | Ý nghĩa                                                               |
+| -------------------------------------- | ----------------------------------------------------------------------- |
+| Giờ đo, số trạm, PM2.5 trung bình | Tổng hợp trong bộ lọc hiện tại                                    |
+| Bản đồ                              | Vị trí trạm, màu theo PM2.5 trung bình, không phải AQI           |
+| Đường PM2.5                         | Giá trị theo giờ; khoảng trống là không có dòng Gold           |
+| Điểm nóng 25/50/100 km              | Lần phát hiện vệ tinh trong 24 giờ trước cutoff                  |
+| Nhiệt độ, gió, độ ẩm            | ERA5 hồi cứu, không phải cảm biến thời tiết tại trạm          |
+| Bảng độ phủ                        | Độ đầy đủ trên toàn lô 90 ngày, không đổi theo time picker |
 
 Hai trạm Việt Nam, CMT8 và OceanPark, mỗi trạm có 2.156/2.160 giờ Gold.
 Prabadang có 1.360/2.160 giờ, bắt đầu từ 12/08 trong Gold. Nếu chọn riêng Prabadang
@@ -242,19 +259,19 @@ của Docker Desktop khi chỉ muốn tắt dự án; volume chứa database và
 
 ## 9 Xử lý các lỗi thường gặp
 
-| Hiện tượng | Cách kiểm tra và xử lý |
-|---|---|
-| Không nhận lệnh `docker` | Dùng đường dẫn Docker đầy đủ trong mục 1 |
-| Báo không kết nối được Docker engine | Mở Docker Desktop, chờ engine chạy; thử lệnh `docker version` bằng đường dẫn đầy đủ |
-| Docker báo WSL chưa sẵn sàng | Chạy `wsl --status`; nếu vừa cài/cập nhật WSL thì khởi động lại Windows. Không xóa distro hoặc dữ liệu Docker để thử |
-| `Activate.ps1` bị chặn | Dùng trực tiếp `.venv\Scripts\python.exe`; hoặc đặt execution policy trong phạm vi Process như mục 4 |
-| Python thiếu module | Kiểm tra đã gọi đúng Python trong `D:\PTDLL\.venv`, sau đó chạy `-m pip check` |
-| PostgreSQL từ chối kết nối | Kiểm tra container `db` đã healthy và cổng dự án là 55432, không phải mặc định 5432 |
-| Grafana không mở ở cổng 3000 | Kiểm tra service `grafana`, chạy lại `compose up -d`, rồi `check_environment.py` |
-| Trang mở được nhưng biểu đồ trống | Chọn đúng khoảng lịch sử; riêng Prabadang chọn ngày từ 12/08 trở đi |
-| Màu/bản đồ nền không tải | Bản đồ nền cần Internet; kiểm tra các bảng và chuỗi dữ liệu có vẫn hoạt động hay không |
+| Hiện tượng                                 | Cách kiểm tra và xử lý                                                                                                                                                  |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Không nhận lệnh `docker`                 | Dùng đường dẫn Docker đầy đủ trong mục 1                                                                                                                           |
+| Báo không kết nối được Docker engine   | Mở Docker Desktop, chờ engine chạy; thử lệnh `docker version` bằng đường dẫn đầy đủ                                                                          |
+| Docker báo WSL chưa sẵn sàng              | Chạy `wsl --status`; nếu vừa cài/cập nhật WSL thì khởi động lại Windows. Không xóa distro hoặc dữ liệu Docker để thử                                    |
+| `Activate.ps1` bị chặn                    | Dùng trực tiếp `.venv\Scripts\python.exe`; hoặc đặt execution policy trong phạm vi Process như mục 4                                                              |
+| Python thiếu module                          | Kiểm tra đã gọi đúng Python trong `D:\PTDLL\.venv`, sau đó chạy `-m pip check`                                                                                  |
+| PostgreSQL từ chối kết nối                | Kiểm tra container `db` đã healthy và cổng dự án là 55432, không phải mặc định 5432                                                                           |
+| Grafana không mở ở cổng 3000              | Kiểm tra service `grafana`, chạy lại `compose up -d`, rồi `check_environment.py`                                                                                   |
+| Trang mở được nhưng biểu đồ trống    | Chọn đúng khoảng lịch sử; riêng Prabadang chọn ngày từ 12/08 trở đi                                                                                              |
+| Màu/bản đồ nền không tải               | Bản đồ nền cần Internet; kiểm tra các bảng và chuỗi dữ liệu có vẫn hoạt động hay không                                                                     |
 | Khóa API thiếu hoặc API giới hạn request | Không ảnh hưởng bản dữ liệu lịch sử đã lưu nếu các dịch vụ local vẫn chạy; kiểm tra `.env` trước khi thu thập mới, không gọi liên tục để thử |
-| Checksum khác hoặc phục hồi báo failed | Giữ nguyên bản lỗi để kiểm tra; không sửa manifest thành passed hoặc phục hồi đè production |
+| Checksum khác hoặc phục hồi báo failed   | Giữ nguyên bản lỗi để kiểm tra; không sửa manifest thành passed hoặc phục hồi đè production                                                                   |
 
 Lệnh xem trạng thái và log gần nhất:
 
@@ -326,7 +343,8 @@ pytest chạy nhầm những bản mã nguồn đã sao lưu.
 ### Tài liệu liên quan
 
 - [Báo cáo triển khai chi tiết](BAO_CAO_CHI_TIET_PTDLL_2026_10_16.md): kiến trúc, công nghệ, kết quả và phần còn thiếu.
-- [Dữ liệu lịch sử 90 ngày](EXPANDED_HISTORY.md): độ phủ, quy tắc ghép và hạn chế khi đánh giá mới.
+- [Pipeline và dữ liệu lịch sử 90 ngày](docs/PIPELINE_DU_LIEU.md): độ phủ, quy tắc ghép và hạn chế khi đánh giá mới.
+- [Phân tích và kế hoạch hoàn thiện](KE_HOACH_DU_AN.md): đối chiếu source, kiến trúc, ưu tiên và tiêu chí nghiệm thu.
 - [Đánh giá mô hình](MODEL_EVALUATION.md): cách chia thời gian, baseline và kết quả thực tế.
 - [Sao lưu và phục hồi](BACKUP_RESTORE.md): thao tác và giới hạn bảo vệ dữ liệu.
 

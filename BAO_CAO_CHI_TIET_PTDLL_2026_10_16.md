@@ -1,5 +1,7 @@
 # Báo cáo triển khai hệ thống phân tích cháy rừng và PM25
 
+> Đây là báo cáo lịch sử ngày 16/10/2026. Kế hoạch hiện hành nằm ở [KE_HOACH_DU_AN.md](KE_HOACH_DU_AN.md); hướng dẫn dữ liệu đã hợp nhất tại [docs/PIPELINE_DU_LIEU.md](docs/PIPELINE_DU_LIEU.md). Những lần chạy mô tả dưới đây không phải kết quả kiểm tra live ngày 30/10/2026.
+
 Ngày cập nhật: 16/10/2026, bổ sung kiểm tra vận hành lúc 23:56 giờ Việt Nam. Các khoảng dữ liệu và thời điểm dự báo trong hệ thống sử dụng UTC.
 
 Người tổng hợp: trợ lý triển khai Codex. Người nhận: chủ dự án PTDLL.
@@ -426,14 +428,14 @@ Chưa có benchmark xử lý dữ liệu lớn, kiểm thử tải nhiều ngư�
 Các nhóm tệp chính trong dự án:
 
 - Môi trường: `compose.yaml`, cấu hình trong `docker`, `requirements.txt`, `requirements-lock.txt`, `check_environment.py`, `PYTHON_SETUP.md`.
-- Thu thập và lưu trữ: `ingest.py`, `bounded_download.py`, `verify_bronze.py`, `storage_admin.py`, `INGESTION.md`.
-- Chuẩn hóa và ghép nguồn: `silver.py`, `prepare_common_window.py`, `collect_gold_sources.py`, `collect_boundaries.py`, `SILVER.md`, `HISTORICAL_DATA.md`, `GOLD.md`.
-- Lịch sử theo tháng: `expand_history.py`, `collect_month_context.py`, `prepare_month_window.py`, `check_month_edges.py`, `MONTHLY_HISTORY.md`.
-- Mở rộng 90 ngày: `backfill_history.py`, `process_history.py`, `combine_history_gold.py`, `test_expanded_gold.py`, `EXPANDED_HISTORY.md`.
+- Thu thập và lưu trữ: `ingest.py`, `bounded_download.py`, `verify_bronze.py`, `storage_admin.py`; tài liệu hiện hành: [pipeline dữ liệu](docs/PIPELINE_DU_LIEU.md).
+- Chuẩn hóa và ghép nguồn: `silver.py`, `prepare_common_window.py`, `collect_gold_sources.py`, `collect_boundaries.py`; xem pipeline dữ liệu hợp nhất.
+- Lịch sử theo tháng: `expand_history.py`, `collect_month_context.py`, `prepare_month_window.py`, `check_month_edges.py`; xem pipeline dữ liệu hợp nhất.
+- Mở rộng 90 ngày: `backfill_history.py`, `process_history.py`, `combine_history_gold.py`, `test_expanded_gold.py`; xem pipeline dữ liệu hợp nhất.
 - Gold và phục vụ: `build_gold.py`, `load_gold_postgres.py`, `grafana_dashboard.py`, các JSON trong `dashboards`.
 - Mô hình: `train_evaluate.py`, `finalize_evaluation.py`, `publish_evaluation.py`, `test_evaluation.py`, `MODEL_EVALUATION.md`.
 - Phục hồi: `system_backup.py`, `test_system_backup.py`, `BACKUP_RESTORE.md`.
-- Tổng hợp: `README.md`, `TIEN_DO_VA_KE_HOACH.md` và báo cáo này.
+- Tổng hợp: `README.md`, [kế hoạch hiện hành](KE_HOACH_DU_AN.md) và báo cáo lịch sử này.
 - Hướng dẫn vận hành trên Windows: `HUONG_DAN_CHAY_DU_AN.md`, gồm khởi động, dashboard, kiểm tra, sao lưu và xử lý lỗi.
 
 Danh sách thể hiện vai trò các tệp đã dùng trong quá trình triển khai; không thay thế lịch sử Git hoặc một thống kê chính xác về số dòng mã do từng người viết. Các thay đổi và tệp vốn có của người dùng được giữ lại.

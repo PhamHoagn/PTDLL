@@ -83,7 +83,7 @@ def build_dashboard(start, end, created):
     p['fieldConfig']['defaults']['color'] = {'mode': 'continuous-BlPu'}
     p['fieldConfig']['defaults']['decimals'] = 1
     p['options'] = {'view': {'id': 'coords', 'lat': 16, 'lon': 104, 'zoom': 4},
-        'basemap': {'type': 'default', 'name': 'Bản đồ nền', 'config': {}},
+        'basemap': {'type': 'osm-standard', 'name': 'OpenStreetMap', 'config': {}},
         'mapLayers': [{'type': 'markers', 'name': 'Trạm PM2.5',
           'location': {'mode': 'coords', 'latitude': 'latitude', 'longitude': 'longitude'},
           'config': {'showLegend': True, 'style': {'color': {'field': 'PM2.5 TB', 'fixed': 'blue'},

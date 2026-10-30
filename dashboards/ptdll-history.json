@@ -331,8 +331,8 @@
       "options": {
         "basemap": {
           "config": {},
-          "name": "Bản đồ nền",
-          "type": "default"
+          "name": "OpenStreetMap",
+          "type": "osm-standard"
         },
         "controls": {
           "mouseWheelZoom": false,
@@ -925,5 +925,5 @@
   "timezone": "utc",
   "title": "PTDLL · PM2.5 & điểm nóng vệ tinh",
   "uid": "ptdll-history-v1",
-  "version": 3
+  "version": 4
 }

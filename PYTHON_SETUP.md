@@ -75,4 +75,4 @@ Ngày 14/10/2026, S3 local được chuyển sang SeaweedFS 4.48 với Docker vo
 container; các file Bronze thực cũng được kiểm tra checksum sau restart.
 Dữ liệu Bronze được lưu đồng thời trong `D:\PTDLL\data\bronze` và S3.
 Giữ bản sao lưu tại `D:\PTDLL\backups`; không chạy `docker compose down --volumes`
-nếu muốn giữ dữ liệu. Xem [INGESTION.md](INGESTION.md) để chạy lô thu thập.
+nếu muốn giữ dữ liệu. Xem [pipeline dữ liệu](docs/PIPELINE_DU_LIEU.md) để chạy lô thu thập.

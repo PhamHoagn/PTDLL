@@ -1,0 +1,238 @@
+{
+  "editable": true,
+  "id": 3,
+  "panels": [
+    {
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "content": "**BẢN THÍ ĐIỂM HỒI CỨU — KHÔNG PHẢI CẢNH BÁO HIỆN TẠI.**  \nThí điểm hồi cứu: xác suất có ít nhất một phát hiện điểm nóng FIRMS trong ô/ngày. Không phải phần trăm diện tích cháy hoặc xác suất cháy rừng đã xác nhận. Chưa có lớp phủ rừng/khí tượng theo ô; chưa kiểm chứng khả dụng nguồn tại thời điểm dự báo. Không có phát hiện không chứng minh không cháy; mây và lượt bay ảnh hưởng quan sát.  \nMỗi ô 0.5°, chỉ giữ ô có tâm trên đất liền. Mô hình chọn bằng validation: **rf_raw**. Không chọn biến thể sigmoid; phần trăm chưa được công nhận là xác suất đã hiệu chỉnh. Bản đồ hiển thị **ngày gần nhất trong khoảng chọn**, không cộng hoặc lấy cực đại xác suất qua nhiều ngày. Xem độ hiệu chỉnh và baseline trước khi sử dụng. Nhãn 1 gồm cả phát hiện mới và đang tiếp diễn.",
+        "mode": "markdown"
+      },
+      "title": "Dự báo điểm nóng cháy · xác suất 24 giờ",
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "continuous-YlRd"
+          },
+          "decimals": 1,
+          "max": 100,
+          "min": 0,
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 14,
+        "w": 14,
+        "x": 0,
+        "y": 5
+      },
+      "id": 2,
+      "options": {
+        "basemap": {
+          "config": {},
+          "name": "OpenStreetMap",
+          "type": "osm-standard"
+        },
+        "controls": {
+          "mouseWheelZoom": false,
+          "showAttribution": true,
+          "showScale": true,
+          "showZoom": true
+        },
+        "mapLayers": [
+          {
+            "config": {
+              "showLegend": true,
+              "style": {
+                "color": {
+                  "field": "Xác suất (%)",
+                  "fixed": "red"
+                },
+                "opacity": 0.8,
+                "rotation": {
+                  "fixed": 0
+                },
+                "size": {
+                  "fixed": 9,
+                  "max": 14,
+                  "min": 4
+                },
+                "symbol": {
+                  "fixed": "img/icons/marker/circle.svg",
+                  "mode": "fixed"
+                },
+                "textConfig": {
+                  "fontSize": 12
+                }
+              }
+            },
+            "location": {
+              "latitude": "latitude",
+              "longitude": "longitude",
+              "mode": "coords"
+            },
+            "name": "Xác suất theo ô lưới",
+            "type": "markers"
+          }
+        ],
+        "tooltip": {
+          "mode": "details"
+        },
+        "view": {
+          "id": "coords",
+          "lat": 16,
+          "lon": 106,
+          "zoom": 5
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",country_code AS \"Quốc gia\",latitude,longitude,\n          probability_pct AS \"Xác suất (%)\",origin_utc AS \"Ngày dự báo UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC",
+          "refId": "A"
+        }
+      ],
+      "title": "Xác suất có điểm nóng trong ngày · %",
+      "type": "geomap"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 14,
+        "w": 10,
+        "x": 14,
+        "y": 5
+      },
+      "id": 3,
+      "options": {
+        "cellHeight": "md",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT * FROM (WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",country_code AS \"Quốc gia\",latitude,longitude,\n          probability_pct AS \"Xác suất (%)\",origin_utc AS \"Ngày dự báo UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC) ranked LIMIT 20",
+          "refId": "A"
+        }
+      ],
+      "title": "20 ô có xác suất cao nhất · ngày gần nhất",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 19
+      },
+      "id": 4,
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawSql": "SELECT m.key AS \"Mô hình\",m.key=r.report->'evaluation'->'selection'->>'selected_by_validation_brier' AS \"Được chọn\",\n        (m.value->>'brier')::float AS \"Brier (thấp tốt)\", (m.value->>'average_precision')::float AS \"Average precision\",\n        (m.value->>'precision')::float AS \"Precision\",(m.value->>'recall')::float AS \"Recall\",\n        (m.value->>'ece_10_bins')::float AS \"Sai lệch hiệu chỉnh ECE\",(m.value->>'rows')::int AS \"Mẫu test\"\n        FROM wildfire.run r,jsonb_each(r.report->'evaluation'->'test') m\n        WHERE r.run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1)",
+          "refId": "A"
+        }
+      ],
+      "title": "Đánh giá test theo thời gian · so với baseline",
+      "type": "table"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 27
+      },
+      "id": 5,
+      "options": {},
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawSql": "SELECT origin_utc AS time,sum(target_detection) AS \"Ô có phát hiện\" FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0) GROUP BY origin_utc ORDER BY origin_utc",
+          "refId": "A"
+        }
+      ],
+      "title": "Số ô có phát hiện thực tế theo ngày trong tập test",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "",
+  "schemaVersion": 41,
+  "tags": [
+    "ptdll-managed",
+    "wildfire",
+    "hồi cứu"
+  ],
+  "time": {
+    "from": "2026-09-25T00:00:00+00:00",
+    "to": "2026-10-11T00:00:00+00:00"
+  },
+  "timezone": "utc",
+  "title": "PTDLL · Dự báo điểm nóng cháy 24 giờ",
+  "uid": "ptdll-wildfire-v1",
+  "version": 5
+}
