@@ -1,0 +1,49 @@
+{
+  "url": "http://127.0.0.1:3000/d/ptdll-wildfire-v1/ptdll-c2b7-du-bao-diem-nong-chay-24-gio",
+  "version": 7,
+  "source_run_id": "5e212bd3-55a2-4df5-8706-23347bd49036",
+  "query_checks": [
+    {
+      "panel_id": 6,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 7,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 8,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 9,
+      "frames": 1,
+      "rows": 1
+    },
+    {
+      "panel_id": 2,
+      "frames": 1,
+      "rows": 240
+    },
+    {
+      "panel_id": 3,
+      "frames": 1,
+      "rows": 20
+    },
+    {
+      "panel_id": 4,
+      "frames": 1,
+      "rows": 3
+    },
+    {
+      "panel_id": 5,
+      "frames": 1,
+      "rows": 16
+    }
+  ],
+  "model_retrained": false,
+  "predictions_modified": false
+}

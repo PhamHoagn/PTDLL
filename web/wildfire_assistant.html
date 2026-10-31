@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trợ lý dữ liệu cháy rừng</title>
+  <style>
+    :root { color-scheme: light; --ink:#142323; --muted:#546563; --line:#d8e0dc; --paper:#f5f7f3; --panel:#fff; --green:#176b52; --amber:#a65c12; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.5 "Segoe UI",system-ui,sans-serif; }
+    header { padding:28px max(22px, calc((100vw - 1100px)/2)); background:#153d34; color:#fff; }
+    header h1 { margin:0 0 5px; font-size:clamp(23px,3vw,34px); }
+    header p { margin:0; max-width:850px; color:#d3e4dd; }
+    main { max-width:1100px; margin:24px auto; padding:0 22px 40px; display:grid; grid-template-columns:minmax(280px, .85fr) minmax(0,1.5fr); gap:18px; }
+    section { border:1px solid var(--line); border-radius:14px; background:var(--panel); padding:20px; box-shadow:0 4px 18px #18352a0a; }
+    h2 { margin:0 0 12px; font-size:20px; }
+    label { display:block; margin:13px 0 6px; font-weight:650; }
+    select,textarea,button { font:inherit; }
+    select,textarea { width:100%; border:1px solid #b9c7c1; border-radius:9px; background:#fff; padding:10px 11px; color:var(--ink); }
+    textarea { min-height:98px; resize:vertical; }
+    button { border:0; border-radius:9px; padding:10px 15px; background:var(--green); color:white; font-weight:700; cursor:pointer; }
+    button.secondary { background:#e5eee9; color:#174537; }
+    button:disabled { opacity:.55; cursor:wait; }
+    .actions { display:flex; gap:9px; flex-wrap:wrap; margin-top:12px; }
+    .status { border-radius:9px; padding:10px 12px; margin:12px 0; background:#edf5f0; color:#24533e; }
+    .status.warn { background:#fff3e2; color:#78410d; }
+    .small { font-size:13px; color:var(--muted); }
+    .summary { white-space:pre-wrap; overflow-wrap:anywhere; background:#f6f8f5; border:1px solid var(--line); border-radius:9px; padding:12px; min-height:105px; }
+    #answer { min-height:240px; max-height:60vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:#f6f8f5; border:1px solid var(--line); border-radius:9px; padding:14px; }
+    .evidence { font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
+    .notice { border-left:4px solid #cc8738; padding:9px 12px; background:#fff8ec; font-size:14px; }
+    @media (max-width:760px) { main { grid-template-columns:1fr; } header { padding:22px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Trợ lý dữ liệu cháy rừng</h1>
+    <p>Hỏi đáp và lập báo cáo từ các run đã hoàn thành. Hệ thống chỉ đọc report/metadata đã chọn; không truy vấn SQL tự do, không điều khiển pipeline.</p>
+  </header>
+  <main>
+    <section>
+      <h2>Chọn run và xem bằng chứng</h2>
+      <div id="mode" class="status">Đang kiểm tra dịch vụ…</div>
+      <label for="run">Run dữ liệu hoặc mô hình</label>
+      <select id="run" aria-label="Chọn run"></select>
+      <div id="summary" class="summary">Đang tải danh sách run…</div>
+      <p class="small" id="evidence"></p>
+      <div class="notice">Xác suất mô hình là xác suất phát hiện hotspot FIRMS theo nhãn nghiên cứu. Nó không phải phần trăm diện tích cháy hay bằng chứng cháy đã được xác nhận.</div>
+      <p class="small">Khi bật AI, câu hỏi và phần tóm tắt số liệu của run được gửi tới provider đã cấu hình. API key chỉ được đọc ở backend.</p>
+    </section>
+    <section>
+      <h2>Hỏi đáp hoặc tạo báo cáo</h2>
+      <label for="question">Câu hỏi</label>
+      <textarea id="question" maxlength="2000" placeholder="Ví dụ: Dữ liệu này còn những hạn chế nào? Brier và Average Precision của run mô hình là bao nhiêu?"></textarea>
+      <div class="actions">
+        <button id="ask">Gửi câu hỏi</button>
+        <button id="report" class="secondary">Tạo báo cáo</button>
+      </div>
+      <p class="small" id="request-status" aria-live="polite"></p>
+      <h2 style="margin-top:20px">Kết quả</h2>
+      <div id="answer" aria-live="polite">Chọn run, nhập câu hỏi hoặc bấm “Tạo báo cáo”.</div>
+    </section>
+  </main>
+  <script>
+    const runSelect = document.querySelector('#run');
+    const summary = document.querySelector('#summary');
+    const evidence = document.querySelector('#evidence');
+    const mode = document.querySelector('#mode');
+    const answer = document.querySelector('#answer');
+    const status = document.querySelector('#request-status');
+    let runs = [];
+
+    function showRun() {
+      const item = runs.find(entry => entry.run_id === runSelect.value);
+      if (!item) return;
+      const quality = item.quality || {};
+      const metric = item.evaluation || {};
+      const text = item.kind === 'forest_gold'
+        ? `Gold ${item.run_id}\n${quality.actual_grid_day_rows ?? '—'} ô-ngày · ${quality.positive_rows ?? '—'} dương · ${quality.weak_negative_rows ?? '—'} âm weak proxy\nCoverage FIRMS: ${quality.target_source_api_coverage_fraction ?? '—'} · as-of eligible: ${quality.operational_asof_eligible_rows ?? '—'}\nKhoảng: ${JSON.stringify(item.period ?? {})}`
+        : `Model ${item.run_id}\nGold: ${item.gold_run_id ?? '—'} · chọn trên validation: ${item.algorithm?.selected_by_validation_brier ?? '—'}\nTest Brier: ${metric.brier ?? '—'} · AP: ${metric.average_precision ?? '—'} · Precision/Recall: ${metric.precision ?? '—'} / ${metric.recall ?? '—'}\nKhoảng: ${JSON.stringify(item.period ?? {})}`;
+      summary.textContent = text;
+      evidence.textContent = `Bằng chứng: ${(item.evidence || []).join(', ')}`;
+    }
+
+    async function request(path, payload) {
+      const response = await fetch(path, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      return result;
+    }
+
+    async function init() {
+      try {
+        const [healthResponse, runsResponse] = await Promise.all([fetch('/api/health'), fetch('/api/runs')]);
+        const health = await healthResponse.json();
+        const data = await runsResponse.json();
+        runs = data.runs || [];
+        mode.textContent = health.provider_configured
+          ? 'AI provider đã cấu hình · câu hỏi và tóm tắt run sẽ được gửi tới provider.'
+          : 'Chế độ ngoại tuyến · báo cáo và câu trả lời dựa trên metadata, chưa gọi mô hình AI.';
+        mode.classList.toggle('warn', !health.provider_configured);
+        if (!runs.length) {
+          summary.textContent = 'Chưa có run hoàn thành. Hãy chạy Gold hoặc model trước.';
+          runSelect.disabled = true;
+          document.querySelector('#ask').disabled = true;
+          document.querySelector('#report').disabled = true;
+          return;
+        }
+        for (const item of runs) {
+          const option = document.createElement('option');
+          option.value = item.run_id;
+          option.textContent = `${item.kind === 'forest_gold' ? 'Gold' : 'Model'} · ${item.run_id}`;
+          runSelect.append(option);
+        }
+        showRun();
+      } catch (_) {
+        mode.textContent = 'Không kết nối được dịch vụ. Hãy khởi động lại wildfire_assistant.py.';
+        mode.classList.add('warn');
+      }
+    }
+
+    async function submit(path) {
+      const question = document.querySelector('#question').value.trim();
+      if (path === '/api/ask' && !question) {
+        status.textContent = 'Nhập câu hỏi trước.';
+        return;
+      }
+      const buttons = [document.querySelector('#ask'), document.querySelector('#report')];
+      buttons.forEach(button => button.disabled = true);
+      status.textContent = 'Đang xử lý…';
+      try {
+        const result = await request(path, { run_id:runSelect.value, question });
+        answer.textContent = result.answer;
+        status.textContent = `Hoàn tất · chế độ ${result.mode} · run ${result.run_id}`;
+      } catch (error) {
+        status.textContent = `Không hoàn tất: ${error.message}`;
+      } finally {
+        buttons.forEach(button => button.disabled = false);
+      }
+    }
+
+    runSelect.addEventListener('change', showRun);
+    document.querySelector('#ask').addEventListener('click', () => submit('/api/ask'));
+    document.querySelector('#report').addEventListener('click', () => submit('/api/report'));
+    init();
+  </script>
+</body>
+</html>

@@ -1,21 +1,66 @@
-# Dự báo điểm nóng cháy theo ô lưới trong 24 giờ
+# Dự báo nguy cơ phát hiện điểm nóng trên khu vực rừng trong 24 giờ
 
-Hướng đề tài từ 30/10/2026: FIRMS → ô lưới–ngày → đặc trưng quá khứ → mô hình
-phân loại/xác suất → đánh giá theo thời gian → PostgreSQL/MLflow/Grafana.
-Đây là thí điểm hồi cứu về phát hiện điểm nóng, chưa phải cảnh báo cháy rừng
-thời gian thực; chưa có lớp phủ rừng để xác nhận mọi điểm nóng là cháy rừng.
+Hướng đề tài từ 30/10/2026: FIRMS + WorldCover + ERA5 + địa hình → Gold ô rừng–ngày
+→ mô hình xác suất → đánh giá theo thời gian/không gian → bản đồ và báo cáo.
+Gold rừng hiện là snapshot hồi cứu 2022–2025. Model/inference trên snapshot này
+chỉ phục vụ nghiên cứu hồi cứu; chưa đủ vintage/availability để phát cảnh báo
+vận hành. Nhãn là điểm nóng vệ tinh trên lớp phủ cây, không phải xác nhận cháy.
 
-Dashboard mới: [Dự báo điểm nóng 24 giờ](http://127.0.0.1:3000/d/ptdll-wildfire-v1).
-Thiết kế, cách chạy, kết quả và giới hạn: [Pipeline dự báo cháy](docs/DU_BAO_CHAY_RUNG.md).
+Dashboard pilot cũ: [Dự báo điểm nóng 24 giờ](http://127.0.0.1:3000/d/ptdll-wildfire-v1).
+Trợ lý hỏi đáp/báo cáo cục bộ: `http://127.0.0.1:8080` (chạy `CHAY_AI_WEB.cmd`).
+Thiết kế và giới hạn pipeline: [Pipeline dự báo cháy](docs/DU_BAO_CHAY_RUNG.md).
 
 ```powershell
 cd D:\PTDLL
-# Khởi động hạ tầng trước bằng CHAY_DU_AN.cmd; lệnh dưới tạo thí nghiệm mới.
+# Lệnh này chạy pilot land-only cũ; lệnh dưới tạo thí nghiệm mới.
 .\.venv\Scripts\python.exe wildfire_pipeline.py run --publish
 ```
 
-Luồng PM2.5 bên dưới được giữ làm kết quả giai đoạn trước. Các lệnh chạy nguồn cũ
-không tạo mô hình cháy; pipeline mới dùng `wildfire_pipeline.py`.
+Gold rừng mới nằm trong `wildfire_risk_gold.py`; model hồi cứu tương ứng là
+`wildfire_risk_model.py`. Luồng PM2.5 được giữ lại làm kết quả giai đoạn trước.
+
+## Hỏi đáp và báo cáo trên web
+
+Chạy ứng dụng Python nội bộ từ thư mục repository:
+
+```powershell
+cd D:\PTDLL
+.\CHAY_AI_WEB.cmd
+```
+
+Mở `http://127.0.0.1:8080`. Ứng dụng đọc report/metadata đã hoàn thành và không
+có quyền truy vấn SQL, chạy lệnh, hoặc sửa dữ liệu. Không có AI key thì ứng dụng
+vẫn tạo báo cáo và trả lời ngoại tuyến từ số liệu đã lưu. Để bật câu trả lời từ
+LLM, điền `WILDFIRE_AI_BASE_URL`, `WILDFIRE_AI_MODEL`, `WILDFIRE_AI_API_KEY` vào
+`.env`; backend mới đọc key và chỉ gửi câu hỏi cùng tóm tắt run đã chọn. Không đưa
+key vào dashboard hoặc mã trình duyệt.
+
+## Thu thập Gold và huấn luyện hồi cứu
+
+Lệnh mặc định chỉ in kế hoạch, không gọi API hay ghi dữ liệu:
+
+```powershell
+.\.venv\Scripts\python.exe refresh_wildfire_risk.py
+```
+
+Huấn luyện trên một Gold run đã có, không tải dữ liệu:
+
+```powershell
+.\.venv\Scripts\python.exe refresh_wildfire_risk.py --execute --gold-run-id risk_2022_2025_20261030T183240Z_762904c1
+```
+
+Tạo Gold mới từ các nguồn rồi huấn luyện:
+
+```powershell
+.\.venv\Scripts\python.exe refresh_wildfire_risk.py --execute
+```
+
+Lệnh tạo Gold mới cần `FIRMS_MAP_KEY` trong `.env`, có thể tải dữ liệu lớn và
+chỉ chạy theo ngày cố định 2022–2025 của builder hiện tại. Artifact, run log,
+Parquet và GeoJSON được ghi dưới `data/` trong repository trên ổ D. Script dùng
+lock, quality gates, run ID bất biến và chỉ được phép huấn luyện mô hình hồi cứu;
+nó không tự publish forecast vận hành. Đánh giá dùng chia thời gian, RF/XGBoost,
+calibration, Brier/AP/reliability, test 2025 và spatial-block holdout.
 
 ## Prerequisites
 

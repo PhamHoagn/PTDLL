@@ -1,5 +1,11 @@
 # Pipeline dự báo điểm nóng cháy trong 24 giờ
 
+> **Phạm vi tài liệu:** phần bên dưới ghi lại pilot land-only cũ (`wildfire_pipeline.py`),
+> không phải mô hình forest Gold mới. Mục tiêu đã chuyển sang xác suất phát hiện
+> FIRMS trên ô có lớp phủ cây trong 24 giờ; báo cáo điều phối mới ở
+> [BAO_CAO_DIEU_PHOI_BIG_DATA.md](BAO_CAO_DIEU_PHOI_BIG_DATA.md). Gold rừng và
+> model hồi cứu mới dùng `wildfire_risk_gold.py` / `wildfire_risk_model.py`.
+
 Chuyển hướng đề tài ngày 30/10/2026: xây dựng hệ thống tích hợp và phân tích dữ liệu vệ tinh để dự báo **xác suất có ít nhất một phát hiện điểm nóng trong một ô lưới trong ngày UTC tiếp theo**. Bản đầu đã có pipeline chạy thật, huấn luyện và dashboard phần trăm trên dữ liệu hồi cứu.
 
 ## Ý nghĩa mục tiêu
@@ -113,6 +119,21 @@ Ngày ví dụ là bước tiến theo lịch sử dữ liệu, không phải d�
 S3: `gold/wildfire/run_id=<uuid>/`; ghi và đọc lại kiểm chứng byte cho dataset/model/report. MLflow experiment `wildfire-grid-day-retrospective` giữ parameters, metrics, model và bản mã nguồn lúc huấn luyện. SQL schema `wildfire` tách khỏi `analytics` PM2.5; transaction nạp run/prediction, khóa duy nhất và so toàn bộ payload đọc lại. Nạp lại cùng run không nhân bản; cùng UUID nhưng report khác bị chặn.
 
 Dashboard: [Dự báo điểm nóng 24 giờ](http://127.0.0.1:3000/d/ptdll-wildfire-v1).
+
+Sửa giao diện demo ngày 31/10/2026: Geomap dùng `options.layers` để lớp điểm
+được render; bảng Top 20 đặt xác suất phần trăm ngay sau mã ô. Các ô tổng quan
+hiện bắt đầu/kết thúc cửa sổ 24 giờ (UTC), xác suất cao nhất và số ô có dự báo.
+Chọn điểm trên bản đồ để xem xác suất, tọa độ và thời hạn. Đây vẫn là dữ liệu
+hồi cứu của mô hình thí điểm, không phải Gold Tây Nguyên 2022–2025 mới.
+
+Để cập nhật riêng giao diện từ dữ liệu đã công bố, không huấn luyện lại:
+
+```powershell
+.\.venv\Scripts\python.exe refresh_wildfire_dashboard.py
+```
+
+Lệnh sao lưu dashboard cũ, kiểm tra SQL của tám panel dữ liệu, cập nhật Grafana
+và lưu bằng chứng tại `dashboards/wildfire-demo-verification.json`.
 
 - Bản đồ marker có tâm ô, màu theo xác suất 0–100%, dùng OpenStreetMap.
 - Bản đồ và top 20 dùng **ngày gần nhất trong khoảng chọn**, không cộng xác suất nhiều ngày.

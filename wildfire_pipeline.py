@@ -326,41 +326,65 @@ def dashboard(run_id, first, last, step=.5, model_id='rf_raw'):
     def panel(pid,title,kind,x,y,w,h,sql=None):
         p={'id':pid,'title':title,'type':kind,'gridPos':{'x':x,'y':y,'w':w,'h':h},
            'fieldConfig':{'defaults':{},'overrides':[]},'options':{}}
-        if sql: p.update(datasource=ds,targets=[{'refId':'A','datasource':ds,'rawSql':sql,'format':'table','editorMode':'code'}])
+        if sql: p.update(datasource=ds,targets=[{'refId':'A','datasource':ds,'rawSql':sql,'rawQuery':True,'format':'table','editorMode':'code'}])
         return p
     intro=panel(1,'Dự báo điểm nóng cháy · xác suất 24 giờ', 'text',0,0,24,5)
     intro['options']={'mode':'markdown','content':'**BẢN THÍ ĐIỂM HỒI CỨU — KHÔNG PHẢI CẢNH BÁO HIỆN TẠI.**  \n'+NOTICE+f'  \nMỗi ô {step}°, chỉ giữ ô có tâm trên đất liền. Mô hình chọn bằng validation: **{model_id}**. '+('Đã qua bước sigmoid trên tập calibration riêng. ' if model_id=='rf_sigmoid' else 'Không chọn biến thể sigmoid; phần trăm chưa được công nhận là xác suất đã hiệu chỉnh. ')+'Bản đồ hiển thị **ngày gần nhất trong khoảng chọn**, không cộng hoặc lấy cực đại xác suất qua nhiều ngày. Xem độ hiệu chỉnh và baseline trước khi sử dụng. Nhãn 1 gồm cả phát hiện mới và đang tiếp diễn.'}
     map_sql=f'''WITH filtered AS (SELECT * FROM wildfire.prediction WHERE {condition}),
         last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)
-        SELECT cell_id AS "Ô lưới",country_code AS "Quốc gia",latitude,longitude,
-          probability_pct AS "Xác suất (%)",origin_utc AS "Ngày dự báo UTC",
+        SELECT cell_id AS "Ô lưới",probability_pct AS "Xác suất (%)",
+          country_code AS "Quốc gia",latitude,longitude,origin_utc AS "Ngày dự báo UTC",
+          target_end_utc AS "Kết thúc 24h UTC",
           target_detection AS "Thực tế có phát hiện",actual_detections AS "Số phát hiện thực tế"
         FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC'''
-    mp=panel(2,'Xác suất có điểm nóng trong ngày · %', 'geomap',0,5,14,14,map_sql)
-    mp['fieldConfig']['defaults']={'unit':'percent','min':0,'max':100,'decimals':1,'color':{'mode':'continuous-YlRd'}}
+    latest_sql='WITH latest AS ('+map_sql+') '
+    stats=[]
+    for pid,title,x,query,unit in [
+        (6,'Bắt đầu dự báo · UTC',0,'SELECT extract(epoch FROM min("Ngày dự báo UTC"))*1000 AS "Bắt đầu" FROM latest','dateTimeAsIso'),
+        (7,'Kết thúc dự báo · sau 24 giờ',6,'SELECT extract(epoch FROM max("Kết thúc 24h UTC"))*1000 AS "Kết thúc" FROM latest','dateTimeAsIso'),
+        (8,'Xác suất cao nhất · ngày đang hiển thị',12,'SELECT max("Xác suất (%)") AS "Xác suất cao nhất" FROM latest','percent'),
+        (9,'Số ô có dự báo · ngày đang hiển thị',18,'SELECT count(*) AS "Số ô" FROM latest','none')]:
+        stat=panel(pid,title,'stat',x,5,6,4,latest_sql+query)
+        stat['fieldConfig']['defaults']={'unit':unit,'decimals':2 if unit=='percent' else 0,'noValue':'Không có dữ liệu'}
+        stat['options']={'reduceOptions':{'calcs':['lastNotNull'],'fields':'','values':False},
+                         'textMode':'value','colorMode':'value','graphMode':'none','justifyMode':'center'}
+        stats.append(stat)
+    mp=panel(2,'Xác suất phát hiện điểm nóng trong 24 giờ · di chuột vào điểm để xem %', 'geomap',0,9,14,14,map_sql)
+    mp['fieldConfig']['defaults']={'decimals':2,'color':{'mode':'continuous-YlRd'}}
+    mp['fieldConfig']['overrides']=[{'matcher':{'id':'byName','options':'Xác suất (%)'},
+        'properties':[{'id':'unit','value':'percent'},{'id':'min','value':0},{'id':'max','value':100}]}]
     mp['options']={'view':{'id':'coords','lat':16,'lon':106,'zoom':5},
         'basemap':{'type':'osm-standard','name':'OpenStreetMap','config':{}},
-        'mapLayers':[{'type':'markers','name':'Xác suất theo ô lưới','location':{'mode':'coords','latitude':'latitude','longitude':'longitude'},
+        'layers':[{'type':'markers','name':'Xác suất theo ô lưới · %','tooltip':True,
+            'filterData':{'id':'byRefId','options':'A'},'location':{'mode':'coords','latitude':'latitude','longitude':'longitude'},
             'config':{'showLegend':True,'style':{'color':{'field':'Xác suất (%)','fixed':'red'},
-            'size':{'fixed':9,'min':4,'max':14},'opacity':.8,'rotation':{'fixed':0},'textConfig':{'fontSize':12},'symbol':{'fixed':'img/icons/marker/circle.svg','mode':'fixed'}}}}],
+            'size':{'fixed':5,'min':4,'max':14},'opacity':.85,'rotation':{'fixed':0},'textConfig':{'fontSize':12},'symbol':{'fixed':'img/icons/marker/circle.svg','mode':'fixed'}}}}],
         'controls':{'showZoom':True,'mouseWheelZoom':False,'showAttribution':True,'showScale':True},'tooltip':{'mode':'details'}}
-    top=panel(3,'20 ô có xác suất cao nhất · ngày gần nhất', 'table',14,5,10,14,
-              'SELECT * FROM ('+map_sql+') ranked LIMIT 20')
-    top['options']={'showHeader':True,'cellHeight':'md'}
+    top=panel(3,'Top 20 ô · xác suất phát hiện trong 24 giờ (%)', 'table',14,9,10,14,
+              'SELECT "Ô lưới","Xác suất (%)","Thực tế có phát hiện" FROM ('+map_sql+') ranked ORDER BY "Xác suất (%)" DESC,"Ô lưới" LIMIT 20')
+    top['options']={'showHeader':True,'cellHeight':'md','sortBy':[{'displayName':'Xác suất (%)','desc':True}]}
+    top['fieldConfig']['defaults']={'custom':{'width':100},'decimals':2}
+    top['fieldConfig']['overrides']=[{'matcher':{'id':'byName','options':'Xác suất (%)'},
+        'properties':[{'id':'unit','value':'percent'},{'id':'min','value':0},{'id':'max','value':100},
+                      {'id':'color','value':{'mode':'continuous-YlRd'}},
+                      {'id':'custom.cellOptions','value':{'type':'color-background','mode':'gradient'}}]},
+        {'matcher':{'id':'byName','options':'Thực tế có phát hiện'},'properties':[
+            {'id':'displayName','value':'Thực tế'},
+            {'id':'mappings','value':[{'type':'value','options':{'0':{'text':'Không thấy'},'1':{'text':'Có'}}}]}]}]
     metrics_sql='''SELECT m.key AS "Mô hình",m.key=r.report->'evaluation'->'selection'->>'selected_by_validation_brier' AS "Được chọn",
         (m.value->>'brier')::float AS "Brier (thấp tốt)", (m.value->>'average_precision')::float AS "Average precision",
         (m.value->>'precision')::float AS "Precision",(m.value->>'recall')::float AS "Recall",
         (m.value->>'ece_10_bins')::float AS "Sai lệch hiệu chỉnh ECE",(m.value->>'rows')::int AS "Mẫu test"
         FROM wildfire.run r,jsonb_each(r.report->'evaluation'->'test') m
         WHERE r.run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1)'''
-    metric=panel(4,'Đánh giá test theo thời gian · so với baseline', 'table',0,19,24,8,metrics_sql)
+    metric=panel(4,'Đánh giá test theo thời gian · so với baseline', 'table',0,23,24,8,metrics_sql)
     metric['options']={'showHeader':True}
-    trend=panel(5,'Số ô có phát hiện thực tế theo ngày trong tập test','timeseries',0,27,24,8,
+    trend=panel(5,'Số ô có phát hiện thực tế theo ngày trong tập test','timeseries',0,31,24,8,
         f'SELECT origin_utc AS time,sum(target_detection) AS "Ô có phát hiện" FROM wildfire.prediction WHERE {condition} GROUP BY origin_utc ORDER BY origin_utc')
     trend['targets'][0]['format']='time_series'
     return {'uid':UID,'title':'PTDLL · Dự báo điểm nóng cháy 24 giờ','tags':['ptdll-managed','wildfire','hồi cứu'],
         'schemaVersion':41,'version':0,'editable':True,'timezone':'utc','refresh':'',
-        'time':{'from':first.isoformat(),'to':last.isoformat()},'panels':[intro,mp,top,metric,trend]}
+        'time':{'from':first.isoformat(),'to':last.isoformat()},'panels':[intro,*stats,mp,top,metric,trend]}
 
 
 def publish(out, report, predictions):

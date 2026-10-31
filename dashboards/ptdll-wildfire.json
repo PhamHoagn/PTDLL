@@ -1,6 +1,19 @@
 {
   "editable": true,
   "id": 3,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "external link alt",
+      "includeVars": false,
+      "keepTime": true,
+      "targetBlank": true,
+      "title": "Trợ lý hỏi đáp và báo cáo",
+      "tooltip": "Chạy CHAY_AI_WEB.cmd để mở trợ lý cục bộ tại 127.0.0.1:8080",
+      "type": "link",
+      "url": "http://127.0.0.1:8080"
+    }
+  ],
   "panels": [
     {
       "fieldConfig": {
@@ -28,21 +41,235 @@
       },
       "fieldConfig": {
         "defaults": {
-          "color": {
-            "mode": "continuous-YlRd"
+          "decimals": 0,
+          "noValue": "Không có dữ liệu",
+          "unit": "dateTimeAsIso"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 0,
+        "y": 5
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "wildfire-pm25-postgres"
           },
-          "decimals": 1,
-          "max": 100,
-          "min": 0,
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH latest AS (WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",probability_pct AS \"Xác suất (%)\",\n          country_code AS \"Quốc gia\",latitude,longitude,origin_utc AS \"Ngày dự báo UTC\",\n          target_end_utc AS \"Kết thúc 24h UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC) SELECT extract(epoch FROM min(\"Ngày dự báo UTC\"))*1000 AS \"Bắt đầu\" FROM latest",
+          "refId": "A"
+        }
+      ],
+      "title": "Bắt đầu dự báo · UTC",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "Không có dữ liệu",
+          "unit": "dateTimeAsIso"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 6,
+        "y": 5
+      },
+      "id": 7,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH latest AS (WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",probability_pct AS \"Xác suất (%)\",\n          country_code AS \"Quốc gia\",latitude,longitude,origin_utc AS \"Ngày dự báo UTC\",\n          target_end_utc AS \"Kết thúc 24h UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC) SELECT extract(epoch FROM max(\"Kết thúc 24h UTC\"))*1000 AS \"Kết thúc\" FROM latest",
+          "refId": "A"
+        }
+      ],
+      "title": "Kết thúc dự báo · sau 24 giờ",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 2,
+          "noValue": "Không có dữ liệu",
           "unit": "percent"
         },
         "overrides": []
       },
       "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 12,
+        "y": 5
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH latest AS (WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",probability_pct AS \"Xác suất (%)\",\n          country_code AS \"Quốc gia\",latitude,longitude,origin_utc AS \"Ngày dự báo UTC\",\n          target_end_utc AS \"Kết thúc 24h UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC) SELECT max(\"Xác suất (%)\") AS \"Xác suất cao nhất\" FROM latest",
+          "refId": "A"
+        }
+      ],
+      "title": "Xác suất cao nhất · ngày đang hiển thị",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "noValue": "Không có dữ liệu",
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 6,
+        "x": 18,
+        "y": 5
+      },
+      "id": 9,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "postgres",
+            "uid": "wildfire-pm25-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "WITH latest AS (WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",probability_pct AS \"Xác suất (%)\",\n          country_code AS \"Quốc gia\",latitude,longitude,origin_utc AS \"Ngày dự báo UTC\",\n          target_end_utc AS \"Kết thúc 24h UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC) SELECT count(*) AS \"Số ô\" FROM latest",
+          "refId": "A"
+        }
+      ],
+      "title": "Số ô có dự báo · ngày đang hiển thị",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "postgres",
+        "uid": "wildfire-pm25-postgres"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "continuous-YlRd"
+          },
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Xác suất (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
         "h": 14,
         "w": 14,
         "x": 0,
-        "y": 5
+        "y": 9
       },
       "id": 2,
       "options": {
@@ -57,7 +284,7 @@
           "showScale": true,
           "showZoom": true
         },
-        "mapLayers": [
+        "layers": [
           {
             "config": {
               "showLegend": true,
@@ -66,12 +293,12 @@
                   "field": "Xác suất (%)",
                   "fixed": "red"
                 },
-                "opacity": 0.8,
+                "opacity": 0.85,
                 "rotation": {
                   "fixed": 0
                 },
                 "size": {
-                  "fixed": 9,
+                  "fixed": 5,
                   "max": 14,
                   "min": 4
                 },
@@ -84,12 +311,17 @@
                 }
               }
             },
+            "filterData": {
+              "id": "byRefId",
+              "options": "A"
+            },
             "location": {
               "latitude": "latitude",
               "longitude": "longitude",
               "mode": "coords"
             },
-            "name": "Xác suất theo ô lưới",
+            "name": "Xác suất theo ô lưới · %",
+            "tooltip": true,
             "type": "markers"
           }
         ],
@@ -111,11 +343,12 @@
           },
           "editorMode": "code",
           "format": "table",
-          "rawSql": "WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",country_code AS \"Quốc gia\",latitude,longitude,\n          probability_pct AS \"Xác suất (%)\",origin_utc AS \"Ngày dự báo UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC",
+          "rawQuery": true,
+          "rawSql": "WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",probability_pct AS \"Xác suất (%)\",\n          country_code AS \"Quốc gia\",latitude,longitude,origin_utc AS \"Ngày dự báo UTC\",\n          target_end_utc AS \"Kết thúc 24h UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC",
           "refId": "A"
         }
       ],
-      "title": "Xác suất có điểm nóng trong ngày · %",
+      "title": "Xác suất phát hiện điểm nóng trong 24 giờ · di chuột vào điểm để xem %",
       "type": "geomap"
     },
     {
@@ -124,19 +357,92 @@
         "uid": "wildfire-pm25-postgres"
       },
       "fieldConfig": {
-        "defaults": {},
-        "overrides": []
+        "defaults": {
+          "custom": {
+            "width": 100
+          },
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Xác suất (%)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-YlRd"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "mode": "gradient",
+                  "type": "color-background"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Thực tế có phát hiện"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Thực tế"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "options": {
+                      "0": {
+                        "text": "Không thấy"
+                      },
+                      "1": {
+                        "text": "Có"
+                      }
+                    },
+                    "type": "value"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
       },
       "gridPos": {
         "h": 14,
         "w": 10,
         "x": 14,
-        "y": 5
+        "y": 9
       },
       "id": 3,
       "options": {
         "cellHeight": "md",
-        "showHeader": true
+        "showHeader": true,
+        "sortBy": [
+          {
+            "desc": true,
+            "displayName": "Xác suất (%)"
+          }
+        ]
       },
       "targets": [
         {
@@ -146,11 +452,12 @@
           },
           "editorMode": "code",
           "format": "table",
-          "rawSql": "SELECT * FROM (WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",country_code AS \"Quốc gia\",latitude,longitude,\n          probability_pct AS \"Xác suất (%)\",origin_utc AS \"Ngày dự báo UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC) ranked LIMIT 20",
+          "rawQuery": true,
+          "rawSql": "SELECT \"Ô lưới\",\"Xác suất (%)\",\"Thực tế có phát hiện\" FROM (WITH filtered AS (SELECT * FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0)),\n        last_day AS (SELECT max(origin_utc) AS latest_origin FROM filtered)\n        SELECT cell_id AS \"Ô lưới\",probability_pct AS \"Xác suất (%)\",\n          country_code AS \"Quốc gia\",latitude,longitude,origin_utc AS \"Ngày dự báo UTC\",\n          target_end_utc AS \"Kết thúc 24h UTC\",\n          target_detection AS \"Thực tế có phát hiện\",actual_detections AS \"Số phát hiện thực tế\"\n        FROM filtered WHERE origin_utc=(SELECT latest_origin FROM last_day) ORDER BY probability_pct DESC) ranked ORDER BY \"Xác suất (%)\" DESC,\"Ô lưới\" LIMIT 20",
           "refId": "A"
         }
       ],
-      "title": "20 ô có xác suất cao nhất · ngày gần nhất",
+      "title": "Top 20 ô · xác suất phát hiện trong 24 giờ (%)",
       "type": "table"
     },
     {
@@ -166,7 +473,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 19
+        "y": 23
       },
       "id": 4,
       "options": {
@@ -180,6 +487,7 @@
           },
           "editorMode": "code",
           "format": "table",
+          "rawQuery": true,
           "rawSql": "SELECT m.key AS \"Mô hình\",m.key=r.report->'evaluation'->'selection'->>'selected_by_validation_brier' AS \"Được chọn\",\n        (m.value->>'brier')::float AS \"Brier (thấp tốt)\", (m.value->>'average_precision')::float AS \"Average precision\",\n        (m.value->>'precision')::float AS \"Precision\",(m.value->>'recall')::float AS \"Recall\",\n        (m.value->>'ece_10_bins')::float AS \"Sai lệch hiệu chỉnh ECE\",(m.value->>'rows')::int AS \"Mẫu test\"\n        FROM wildfire.run r,jsonb_each(r.report->'evaluation'->'test') m\n        WHERE r.run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1)",
           "refId": "A"
         }
@@ -200,7 +508,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 27
+        "y": 31
       },
       "id": 5,
       "options": {},
@@ -212,6 +520,7 @@
           },
           "editorMode": "code",
           "format": "time_series",
+          "rawQuery": true,
           "rawSql": "SELECT origin_utc AS time,sum(target_detection) AS \"Ô có phát hiện\" FROM wildfire.prediction WHERE run_id=(SELECT run_id FROM wildfire.run ORDER BY created_at DESC,run_id DESC LIMIT 1) AND selected AND origin_utc>=to_timestamp(${__from}/1000.0) AND origin_utc<to_timestamp(${__to}/1000.0) GROUP BY origin_utc ORDER BY origin_utc",
           "refId": "A"
         }
@@ -234,5 +543,5 @@
   "timezone": "utc",
   "title": "PTDLL · Dự báo điểm nóng cháy 24 giờ",
   "uid": "ptdll-wildfire-v1",
-  "version": 5
+  "version": 7
 }
