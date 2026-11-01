@@ -99,6 +99,29 @@ WORLDCOVER_ROOT = "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/202
 OPEN_METEO_ARCHIVE = "https://archive-api.open-meteo.com/v1/archive"
 OPEN_METEO_ELEVATION = "https://api.open-meteo.com/v1/elevation"
 UTC = timezone.utc
+OFFLINE_ONLY = False
+RESERVED_WINDOWS_NAMES = {
+    "CON", "PRN", "AUX", "NUL", *(f"COM{index}" for index in range(1, 10)),
+    *(f"LPT{index}" for index in range(1, 10)),
+}
+
+
+def safe_source_run_ids(value: str | None) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, str) or not value:
+        raise ValueError("invalid_reuse_source_run_id")
+    source_ids = [part.strip() for part in value.split(",")]
+    if any(not source_id for source_id in source_ids):
+        raise ValueError("invalid_reuse_source_run_id")
+    for source_id in source_ids:
+        stem = source_id.split(".", 1)[0].upper()
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}", source_id)
+                or source_id.endswith((".", " ")) or stem in RESERVED_WINDOWS_NAMES):
+            raise ValueError("invalid_reuse_source_run_id")
+    if len({source_id.casefold() for source_id in source_ids}) != len(source_ids):
+        raise ValueError("duplicate_reuse_source_run_id")
+    return source_ids
 
 
 def sha256_file(path: Path) -> str:
@@ -165,6 +188,8 @@ def clean_name(value: str) -> str:
 
 
 def fetch_bytes(url: str, params: dict | None = None, timeout: int = 180) -> bytes:
+    if OFFLINE_ONLY:
+        raise RuntimeError("offline_only_cache_miss_network_disabled")
     last_error_type = "unknown"
     for attempt in range(4):
         try:
@@ -857,6 +882,9 @@ def collect_firms(run_dir: Path, map_key: str, bbox: str,
             print(f"FIRMS {current.isoformat()} +{day_count - 1}d: {len(frame)} detections"
                   f"{' (reused)' if cached else ''}", flush=True)
         except Exception as error:
+            if (OFFLINE_ONLY and isinstance(error, RuntimeError)
+                    and str(error) == "offline_only_cache_miss_network_disabled"):
+                raise
             reason = "api_request_failed" if isinstance(error, requests.RequestException) else "source_validation_failed"
             expected_dates = [(current + timedelta(days=i)).isoformat() for i in range(day_count)]
             for day in expected_dates:
@@ -869,6 +897,13 @@ def collect_firms(run_dir: Path, map_key: str, bbox: str,
             "coverage": coverage, "files": files, "status": "collecting"})
         time.sleep(0.15)
     return coverage, files, availability
+
+
+def firms_map_key() -> str:
+    map_key = dotenv_values(ROOT / ".env").get("FIRMS_MAP_KEY")
+    if not map_key and not OFFLINE_ONLY:
+        raise ValueError("FIRMS_MAP_KEY_missing_from_dotenv")
+    return str(map_key or "")
 
 
 def parse_forest_detections(run_dir: Path, region: object, grid_rows: list[dict],
@@ -1187,6 +1222,11 @@ def write_gold(run_dir: Path, grid: gpd.GeoDataFrame, grid_rows: list[dict], for
         frame["forest_operational_asof_eligible"] = frame.issue_time_utc.dt.date > FOREST_RELEASE_DATE.date()
         frame["forest_available_at_utc"] = pd.NaT
         frame["terrain_available_at_utc"] = pd.NaT
+        frame["weather_vintage_id"] = None
+        frame["forest_vintage_id"] = None
+        frame["terrain_vintage_id"] = None
+        frame["fire_history_vintage_id"] = None
+        frame["label_vintage_id"] = None
         frame["source_manifest_id"] = run_dir.name
         frame["snapshot_id"] = snapshot_id
         frame["feature_version"] = FEATURE_VERSION
@@ -1272,7 +1312,8 @@ def write_gold(run_dir: Path, grid: gpd.GeoDataFrame, grid_rows: list[dict], for
                          "target_source_api_coverage_status", "n_forest_detections", "label_source",
                          "label_product_quality", "label_settlement_days_approx",
                          "label_settlement_estimate_utc", "label_available_at_utc",
-                         "label_availability_method", "label_settlement_status", "source_manifest_id"]
+                         "label_availability_method", "label_settlement_status", "label_vintage_id",
+                         "source_manifest_id"]
         feature_key_columns = ["grid_id", "grid_version", "snapshot_id", "feature_version",
                                "label_version", "feature_schema_hash", "issue_time_utc"]
         feature_metadata_columns = [
@@ -1281,6 +1322,9 @@ def write_gold(run_dir: Path, grid: gpd.GeoDataFrame, grid_rows: list[dict], for
             "fire_history_coverage_complete", "fire_history_data_status", "max_frp_7d_status",
             "terrain_data_status", "forest_data_status", "data_status", "missing_reason",
             "max_input_available_at_utc", "availability_method", "availability_provenance_status",
+            "weather_available_at_utc", "forest_available_at_utc", "terrain_available_at_utc",
+            "fire_history_available_at_utc", "weather_vintage_id", "forest_vintage_id",
+            "terrain_vintage_id", "fire_history_vintage_id",
             "feature_asof_gate", "asof_compliant", "source_manifest_id",
         ]
         feature_columns = [*feature_key_columns, *schema_feature_columns, *feature_metadata_columns]
@@ -1355,15 +1399,18 @@ def write_gold(run_dir: Path, grid: gpd.GeoDataFrame, grid_rows: list[dict], for
                          "negative_semantics": "API-complete no detection is a weak proxy, not confirmed absence of fire",
                          "label_settle_delay_days_approx": LABEL_SETTLE_DAYS_APPROX,
                          "settlement_method": "estimated from valid_end; exact source finalization time not archived",
+                         "vintage_id": None,
                          "exact_available_at": "not archived; label rows retain null timestamp and estimated maturity status"},
         "weather_source": {"name": "Open-Meteo Historical Weather API", "model": WEATHER_MODEL,
                            "dataset": "ERA5 reanalysis", "spatial_resolution_degrees": 0.25,
                            "mode": "retrospective_assumed", "operational_usable": False,
+                           "asof_compliant": False, "vintage_id": None,
                            "features_end_at": "issue_time_utc - 1 day; no target-day actual weather"},
         "terrain_source": next((item.get("source") for item in source_manifests
                                 if "GLO-90" in item.get("source", "")), "unknown"),
         "feature_policy": "retrospective-only; no operational as-of claim because ERA5/WorldCover vintages post-date some issue times",
         "source_manifests": source_manifests,
+        "operational_source_vintages": None,
         "firms_counts": firms_stats,
         "feature_schema": {"required_core_features": core_feature_columns,
                            "predictor_columns": schema_feature_columns,
@@ -1373,7 +1420,11 @@ def write_gold(run_dir: Path, grid: gpd.GeoDataFrame, grid_rows: list[dict], for
                                "fire_history_coverage_complete", "fire_history_data_status", "max_frp_7d_status",
                                "terrain_data_status", "forest_data_status", "data_status", "missing_reason",
                                "max_input_available_at_utc", "availability_method",
-                               "availability_provenance_status", "feature_asof_gate", "asof_compliant",
+                               "availability_provenance_status", "weather_available_at_utc",
+                               "forest_available_at_utc", "terrain_available_at_utc",
+                               "fire_history_available_at_utc", "weather_vintage_id", "forest_vintage_id",
+                               "terrain_vintage_id", "fire_history_vintage_id", "label_vintage_id",
+                               "feature_asof_gate", "asof_compliant",
                                "source_manifest_id"],
                            "optional_features": ["max_frp_7d"],
                            "feature_version": FEATURE_VERSION,
@@ -1502,7 +1553,7 @@ def write_gold(run_dir: Path, grid: gpd.GeoDataFrame, grid_rows: list[dict], for
         "lineage": "Every feature and label row carries grid_version, snapshot_id, feature_version, label_version and feature_schema_hash.",
         "label_settlement_estimate_utc": "Estimated as valid_end + 150 days for standard-product backfill; not provider-confirmed finalization time.",
         "season_features": "Sine/cosine of issue-time day-of-year, available at issue time",
-        "availability_fields": "available_at timestamps are null when providers do not expose archived publication vintages; availability_method explains the retrospective assumption",
+        "availability_fields": "per-source available_at timestamps and vintage IDs are null until an archived provider vintage is available; availability_method explains the retrospective assumption",
         "forest_release_date_utc": "ESA WorldCover 2021 v200 release date is 2022-10-28; exact intraday UTC publication time is not known",
         "slope_estimate_deg": "Central-difference terrain gradient using 4 km cardinal offsets and GLO-90 elevation samples",
         "known_limits": ["Satellite observability/cloud coverage is not available; no-hit rows are weak proxies, not confirmed non-fire.",
@@ -1526,14 +1577,11 @@ def run(run_id: str | None = None, reuse_source_run_id: str | None = None) -> Pa
     run_id = run_id or f"risk_2022_2025_{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:8]}"
     run_dir = ROOT / "data" / "wildfire_risk" / run_id
     source_dirs = []
-    if reuse_source_run_id:
-        for source_id in [item.strip() for item in reuse_source_run_id.split(",") if item.strip()]:
-            if Path(source_id).name != source_id:
-                raise ValueError("invalid_reuse_source_run_id")
-            source_dir = ROOT / "data" / "wildfire_risk" / source_id
-            if not source_dir.is_dir():
-                raise ValueError("reuse_source_run_not_found")
-            source_dirs.append(source_dir)
+    for source_id in safe_source_run_ids(reuse_source_run_id):
+        source_dir = ROOT / "data" / "wildfire_risk" / source_id
+        if not source_dir.is_dir():
+            raise ValueError("reuse_source_run_not_found")
+        source_dirs.append(source_dir)
     run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / "bronze").mkdir()
     (run_dir / "silver").mkdir()
@@ -1572,10 +1620,7 @@ def run(run_id: str | None = None, reuse_source_run_id: str | None = None) -> Pa
     weather.to_parquet(run_dir / "silver" / "era5_daily.parquet", index=False)
     terrain, terrain_manifests = collect_terrain(run_dir, grid_rows, source_dirs)
     terrain.to_parquet(run_dir / "silver" / "terrain_grid.parquet", index=False)
-    env = dotenv_values(ROOT / ".env")
-    map_key = env.get("FIRMS_MAP_KEY")
-    if not map_key:
-        raise ValueError("FIRMS_MAP_KEY_missing_from_dotenv")
+    map_key = firms_map_key()
     coverage, firms_manifests, availability = collect_firms(run_dir, map_key, bbox, source_dirs)
     # The key is deliberately not stored in the run manifest or printed.
     save_json(run_dir / "bronze" / "firms_coverage.json", {
@@ -1612,6 +1657,7 @@ def run(run_id: str | None = None, reuse_source_run_id: str | None = None) -> Pa
         "run_id": run_id, "retrieved_at_utc": datetime.now(UTC).isoformat(),
         "reused_source_run_ids": [folder.name for folder in source_dirs],
         "study_region": region_meta, "firms_bbox": bbox, "sources": manifests,
+        "operational_source_vintages": None,
     })
     result = write_gold(run_dir, grid, grid_rows, forest, weather, terrain, labels, detections,
                         coverage, manifests, region_meta, firms_stats)
@@ -1631,13 +1677,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-id", help="Optional unique run id; output is never overwritten.")
     parser.add_argument("--reuse-source-run-id", help="Reuse files from one or more comma-separated prior run ids; creates a new output version.")
+    parser.add_argument("--offline-only", action="store_true",
+                        help="disable all network requests; stop if any required verified source cache is missing")
     args = parser.parse_args()
+    if args.offline_only and not args.reuse_source_run_id:
+        parser.error("--offline-only requires --reuse-source-run-id")
+    global OFFLINE_ONLY
+    OFFLINE_ONLY = args.offline_only
     try:
         run(args.run_id, args.reuse_source_run_id)
         return 0
     except Exception as error:
         print(f"FAIL wildfire-risk Gold: {type(error).__name__}: {error}", flush=True)
         return 1
+    finally:
+        OFFLINE_ONLY = False
 
 
 if __name__ == "__main__":

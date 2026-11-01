@@ -1,0 +1,123 @@
+{
+  "audit_id": "gold_label_parity_risk_2022_2025_20261030T183240Z_762904c1",
+  "forest_eligible_cells": 2220,
+  "forest_threshold": 0.2,
+  "generated_at_utc": "2026-10-31T22:12:12.023864+00:00",
+  "gold_manifest_sha256": "81fccf1b009c7d0058d67969adc14e13906176d75d049ddbee5dea4bb910a930",
+  "gold_run_id": "risk_2022_2025_20261030T183240Z_762904c1",
+  "input_artifacts": [
+    {
+      "bytes": 1005531,
+      "path": "data/wildfire_risk/risk_2022_2025_20261030T183240Z_762904c1/silver/firms_treecover_detections.parquet",
+      "sha256": "da2cbccc4464e101bfe5127b714364e37c5b8e62189110c079732b95b410dda0"
+    },
+    {
+      "bytes": 212514,
+      "path": "data/wildfire_risk/risk_2022_2025_20261030T183240Z_762904c1/gold/grid_5000m.parquet",
+      "sha256": "aec0b6a3c5ed33dce0ce8df98fc27b568c0cbdcc62a0bec5339de5e0c8552a46"
+    }
+  ],
+  "invariants": {
+    "any_label_mismatch_rows": 0,
+    "detection_count_mismatch_rows": 0,
+    "eligible_silver_groups_without_gold_row": 0,
+    "failures": []
+  },
+  "operational_scope": {
+    "label_maturity_verified": false,
+    "limitation": "This verifies retrospective Silver-to-Gold aggregation only; it does not establish prospective source availability, satellite observability, label maturity, or trainer compatibility.",
+    "operational_asof_eligible_rows": 0,
+    "prospective_labels_created": false,
+    "provider_requests_performed": false,
+    "trainer_invoked": false,
+    "training_ready": false
+  },
+  "report_path": "docs/evidence/wildfire_gold_label_parity_risk_2022_2025_20261030T183240Z_762904c1.json",
+  "schema_version": 2,
+  "silver_rows_outside_target_years": 7,
+  "status": "pass",
+  "target_years": [
+    2022,
+    2023,
+    2024,
+    2025
+  ],
+  "yearly": [
+    {
+      "any_label_mismatch_rows": 0,
+      "covered_rows": 810300,
+      "detection_count_mismatch_rows": 0,
+      "eligible_silver_grid_day_groups": 3026,
+      "eligible_silver_groups_without_gold_row": 0,
+      "gold_rows": 810300,
+      "ineligible_cell_silver_detection_rows": 137,
+      "label_artifact": {
+        "bytes": 1084368,
+        "path": "data/wildfire_risk/risk_2022_2025_20261030T183240Z_762904c1/gold/grid_daily_labels/issue_year=2022/part-0.parquet",
+        "sha256": "ca24ad367ac66d9e82b23074859ab5ffad5e63089a7a61539e7434d5b104668d"
+      },
+      "positive_rows": 3026,
+      "silver_detection_rows": 4378,
+      "unknown_rows": 0,
+      "weak_negative_rows": 807274,
+      "year": 2022
+    },
+    {
+      "any_label_mismatch_rows": 0,
+      "covered_rows": 810300,
+      "detection_count_mismatch_rows": 0,
+      "eligible_silver_grid_day_groups": 4505,
+      "eligible_silver_groups_without_gold_row": 0,
+      "gold_rows": 810300,
+      "ineligible_cell_silver_detection_rows": 193,
+      "label_artifact": {
+        "bytes": 1093401,
+        "path": "data/wildfire_risk/risk_2022_2025_20261030T183240Z_762904c1/gold/grid_daily_labels/issue_year=2023/part-0.parquet",
+        "sha256": "c917f0fa60acc481cae6baf541e706430640d76a926a47ef913fc5a6de7e4301"
+      },
+      "positive_rows": 4505,
+      "silver_detection_rows": 6505,
+      "unknown_rows": 0,
+      "weak_negative_rows": 805795,
+      "year": 2023
+    },
+    {
+      "any_label_mismatch_rows": 0,
+      "covered_rows": 812520,
+      "detection_count_mismatch_rows": 0,
+      "eligible_silver_grid_day_groups": 5333,
+      "eligible_silver_groups_without_gold_row": 0,
+      "gold_rows": 812520,
+      "ineligible_cell_silver_detection_rows": 218,
+      "label_artifact": {
+        "bytes": 718678,
+        "path": "data/wildfire_risk/risk_2022_2025_20261030T183240Z_762904c1/gold/grid_daily_labels/issue_year=2024/part-0.parquet",
+        "sha256": "87ad4ae2d8956ab97a4e721fa84edf023565e15b5ff5cb80216beb98c08ac13a"
+      },
+      "positive_rows": 5333,
+      "silver_detection_rows": 7686,
+      "unknown_rows": 0,
+      "weak_negative_rows": 807187,
+      "year": 2024
+    },
+    {
+      "any_label_mismatch_rows": 0,
+      "covered_rows": 810300,
+      "detection_count_mismatch_rows": 0,
+      "eligible_silver_grid_day_groups": 3085,
+      "eligible_silver_groups_without_gold_row": 0,
+      "gold_rows": 810300,
+      "ineligible_cell_silver_detection_rows": 151,
+      "label_artifact": {
+        "bytes": 1084136,
+        "path": "data/wildfire_risk/risk_2022_2025_20261030T183240Z_762904c1/gold/grid_daily_labels/issue_year=2025/part-0.parquet",
+        "sha256": "08cc5eff047ce228d0266e2a78cc620562503cad18129bcfa12436a0836b31bf"
+      },
+      "positive_rows": 3085,
+      "silver_detection_rows": 4562,
+      "unknown_rows": 0,
+      "weak_negative_rows": 807215,
+      "year": 2025
+    }
+  ]
+}
