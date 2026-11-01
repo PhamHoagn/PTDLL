@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
@@ -20,6 +21,7 @@ from storage_admin import snapshot as s3_snapshot
 ROOT = Path(__file__).resolve().parent
 DOCKER = shutil.which('docker') or r'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
 LABEL = 'ptdll.restore-drill'
+LOCAL_WILDFIRE_DIRS = ('wildfire_risk', 'wildfire_risk_models', 'wildfire_refresh')
 
 
 def run(args, *, stdin=None, stdout=None, timeout=300):
@@ -53,6 +55,93 @@ def verify_files(folder, files):
         path = safe_file(folder, relative)
         if not path.is_file() or sha(path) != expected:
             raise ValueError('backup_checksum_mismatch')
+
+
+def reject_symlink_tree(root):
+    root = Path(root)
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError('local_artifact_root_invalid')
+    root = root.resolve()
+    for path in root.rglob('*'):
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            raise ValueError('local_artifact_symlink_rejected')
+
+
+def snapshot_local_wildfire(folder, source_root=ROOT):
+    """Copy local wildfire Gold/model/refresh artifacts into a new backup."""
+    folder = Path(folder).resolve()
+    source_root = Path(source_root).resolve()
+    data_candidate = source_root / 'data'
+    if data_candidate.is_symlink():
+        raise ValueError('local_artifact_data_root_symlink_rejected')
+    source_data = data_candidate.resolve()
+    if not source_data.is_relative_to(source_root):
+        raise ValueError('local_artifact_data_root_invalid')
+    backup_root = Path(folder) / 'wildfire-local'
+    roots, files, total_bytes = {}, {}, 0
+    for name in LOCAL_WILDFIRE_DIRS:
+        source = source_data / name
+        if not source.exists():
+            continue
+        if source.is_symlink() or not source.is_dir() or not source.resolve().is_relative_to(source_data):
+            raise ValueError('local_artifact_root_invalid')
+        reject_symlink_tree(source)
+        destination = backup_root / name
+        backup_root.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source, destination, copy_function=shutil.copy2)
+        relative_root = str(destination.relative_to(folder)).replace('\\', '/')
+        roots[name] = relative_root
+        for path in destination.rglob('*'):
+            if path.is_file():
+                relative = str(path.relative_to(folder)).replace('\\', '/')
+                files[relative] = sha(path)
+                total_bytes += path.stat().st_size
+    return {'roots': roots, 'files': files, 'file_count': len(files),
+            'bytes': total_bytes,
+            'restore_scope': 'Copy to isolated temporary directory and compare every file SHA-256; no production overwrite.'}
+
+
+def verify_local_wildfire_restore(folder, inventory):
+    """Verify backup files and restore-copy them to a disposable sibling directory."""
+    folder = Path(folder).resolve()
+    if not isinstance(inventory, dict) or not isinstance(inventory.get('roots'), dict):
+        raise ValueError('local_artifact_manifest_invalid')
+    files = inventory.get('files')
+    if not isinstance(files, dict):
+        raise ValueError('local_artifact_manifest_invalid')
+    backup_root = (Path(folder) / 'wildfire-local').resolve()
+    actual_files = {}
+    if backup_root.exists():
+        reject_symlink_tree(backup_root)
+        actual_files = {str(path.relative_to(folder)).replace('\\', '/'): sha(path)
+                        for path in backup_root.rglob('*') if path.is_file()}
+    if actual_files != files:
+        raise ValueError('local_artifact_backup_inventory_mismatch')
+    verify_files(folder, files)
+
+    restored_count = 0
+    restored_bytes = 0
+    with tempfile.TemporaryDirectory(prefix='.restore-wildfire-', dir=folder) as temp_name:
+        restore_root = Path(temp_name)
+        for name, relative in inventory['roots'].items():
+            if name not in LOCAL_WILDFIRE_DIRS or relative != f'wildfire-local/{name}':
+                raise ValueError('local_artifact_root_manifest_invalid')
+            source = safe_file(folder, relative)
+            if not source.is_dir():
+                raise ValueError('local_artifact_backup_root_missing')
+            destination = restore_root / name
+            shutil.copytree(source, destination, copy_function=shutil.copy2)
+            expected = {key[len(relative) + 1:]: digest for key, digest in files.items()
+                        if key.startswith(relative + '/')}
+            actual = {str(path.relative_to(destination)).replace('\\', '/'): sha(path)
+                      for path in destination.rglob('*') if path.is_file()}
+            if actual != expected:
+                raise ValueError('local_artifact_restored_checksum_mismatch')
+            restored_count += len(actual)
+            restored_bytes += sum(path.stat().st_size for path in destination.rglob('*') if path.is_file())
+    return {'status': 'passed', 'roots': len(inventory['roots']),
+            'files': restored_count, 'bytes': restored_bytes,
+            'production_artifacts_modified': False}
 
 
 def container(service):
@@ -174,6 +263,7 @@ def snapshot():
     s3_dir = s3_snapshot()
     manifest['s3_folder'] = str(s3_dir.relative_to(ROOT / 'backups'))
     manifest['s3_manifest_sha256'] = sha(s3_dir / 'manifest.json')
+    manifest['local_wildfire_artifacts'] = snapshot_local_wildfire(folder)
     manifest['files'] = {str(p.relative_to(folder)).replace('\\', '/'): sha(p)
                          for p in folder.rglob('*') if p.is_file() and p.name != 'manifest.json'}
     manifest['status'] = 'complete'
@@ -207,6 +297,9 @@ def drill(folder):
     verify_files(folder, manifest['files'])
     result = {'started_at': datetime.now(timezone.utc).isoformat(), 'status': 'running',
               's3': verify_s3(folder, manifest), 'databases': {}}
+    if 'local_wildfire_artifacts' in manifest:
+        result['local_wildfire_artifacts'] = verify_local_wildfire_restore(
+            folder, manifest['local_wildfire_artifacts'])
     token = uuid.uuid4().hex
     cid = None
     try:

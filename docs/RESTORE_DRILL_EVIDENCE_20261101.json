@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "verified_on_local_date": "2026-11-01",
+  "timezone": "Asia/Saigon",
+  "summary": "Local isolated restore drills for the 2026-10-31 system backup. No external network, production S3, or production data volumes were used.",
+  "production_services_unchanged": true,
+  "temporary_containers_network_and_copies_removed": true,
+  "grafana_startup": {
+    "source_system_snapshot": "system-20261031T104329Z-a286e0",
+    "source_database_sha256_in_manifest": "72ec3e1ce2332eeabc347cadb65703a46b9c9ea5931ca9513fb0309bb90eaad6",
+    "source_database_sha256_after_drill": "72ec3e1ce2332eeabc347cadb65703a46b9c9ea5931ca9513fb0309bb90eaad6",
+    "image": "grafana/grafana:12.2.0",
+    "image_id": "sha256:74144189b38447facf737dfd0f3906e42e0776212bf575dc3334c3609183adf7",
+    "network_mode": "none",
+    "published_ports": [],
+    "mounts": "Temporary copies on D: only; /var/lib/grafana writable copy and /etc/grafana read-only copy.",
+    "health_probe": {
+      "executed_inside_container": true,
+      "path": "/api/health",
+      "http_status": 200,
+      "database": "ok",
+      "version": "12.2.0"
+    },
+    "temporary_container_removed": true,
+    "temporary_copy_removed": true,
+    "limitations": [
+      "Did not verify datasource connectivity or dashboard rendering.",
+      "Windows bind mount reported broader SQLite permissions than expected.",
+      "Optional provisioning directories were absent; update checks were blocked by network isolation.",
+      "This is a same-machine isolated restore check, not an offsite recovery test."
+    ]
+  },
+  "s3_restore": {
+    "source_snapshot": "s3-20261031T104355Z",
+    "source_manifest_sha256_in_system_manifest": "27003e4e35080a7407ac3e5f1d9477338a431fd3ac8604d3e8c39c36e9c71f35",
+    "source_manifest_sha256_after_drill": "27003e4e35080a7407ac3e5f1d9477338a431fd3ac8604d3e8c39c36e9c71f35",
+    "server_image": "chrislusf/seaweedfs:4.48",
+    "server_image_id": "sha256:4e61d15fd35994cb1e43e1e553dff106794841fd9a99ade2fc8c8bfce4d7872d",
+    "restore_client_image": "ptdll-mlflow",
+    "restore_client_image_id": "sha256:82c9ef798929ae7a7f1361847c4d699ca8e173f4890904b23257dbc29b0e06d9",
+    "network": "Docker bridge with --internal; no published ports.",
+    "initial_target_bucket_count": 0,
+    "buckets": ["bronze", "gold", "mlflow", "silver"],
+    "object_count": 369,
+    "sha256_readback_verified": 369,
+    "content_type_and_metadata_readback_verified": true,
+    "bucket_and_object_inventory_matched": true,
+    "readback_bytes": 90263080,
+    "production_s3_accessed": false,
+    "temporary_server_and_data_removed": true,
+    "limitations": [
+      "The target was an isolated container on the same machine, not a separate host or offsite location.",
+      "The production storage_admin.py restore command was not used; it is configured for the production endpoint."
+    ]
+  }
+}
