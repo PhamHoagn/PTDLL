@@ -24,6 +24,8 @@ SCHEMA_VERSION = 1
 MAX_PAGE_SIZE = 1_000
 MAX_RESERVATION_REPORT_ROWS = 20
 MAX_CAPTURE_IDENTITY_SCAN_ROWS = 100
+CAPTURE_IDENTITY_INDEX_VERSION = 1
+CAPTURE_IDENTITY_INDEX_STATE_KEY = "source_capture_identity_index_state"
 MAX_SOURCE_MANIFEST_BYTES = 1024 * 1024
 MAX_VIIRS_MANIFEST_BYTES = 32 * 1024 * 1024
 SAFE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
@@ -71,6 +73,22 @@ CREATE INDEX IF NOT EXISTS ix_source_due
     ON source_archives(status, retry_state, review_state, target_end_utc, next_retry_utc, sequence);
 CREATE INDEX IF NOT EXISTS ix_source_target_end
     ON source_archives(target_end_utc, sequence);
+
+CREATE TABLE IF NOT EXISTS source_capture_identity_index (
+    archive_id TEXT PRIMARY KEY,
+    capture_key_sha256 TEXT,
+    capture_core_sha256 TEXT,
+    identity_state TEXT NOT NULL CHECK (identity_state IN ('keyed','legacy_core','incomplete')),
+    target_end_utc TEXT,
+    manifest_sha256 TEXT,
+    FOREIGN KEY (archive_id) REFERENCES source_archives(archive_id)
+);
+CREATE INDEX IF NOT EXISTS ix_source_capture_key
+    ON source_capture_identity_index(capture_key_sha256, archive_id);
+CREATE INDEX IF NOT EXISTS ix_source_capture_core
+    ON source_capture_identity_index(capture_core_sha256, archive_id);
+CREATE INDEX IF NOT EXISTS ix_source_capture_target
+    ON source_capture_identity_index(target_end_utc, identity_state, archive_id);
 
 CREATE TABLE IF NOT EXISTS viirs_snapshots (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -345,6 +363,14 @@ def _source_capture_identity(manifest: dict[str, Any]) -> dict[str, Any]:
     }
     identity["core_complete"] = all(identity.get(key) is not None for key in CAPTURE_CORE_FIELDS)
     identity["capture_key_sha256"] = capture_key
+    identity["core_identity_sha256"] = (
+        source_capture_core_sha256({key: identity[key] for key in CAPTURE_CORE_FIELDS})
+        if identity["core_complete"] else None
+    )
+    identity["identity_state"] = (
+        "keyed" if capture_key is not None else
+        "legacy_core" if identity["core_complete"] else "incomplete"
+    )
     if capture_key is not None:
         if any(identity.get(key) is None for key in CAPTURE_IDENTITY_FIELDS):
             raise CatalogError("source_capture_identity_fields_missing")
@@ -370,6 +396,20 @@ def source_capture_identity_sha256(identity: dict[str, Any]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def source_capture_core_sha256(identity: dict[str, Any]) -> str:
+    """Hash the stable issue/run/Gold core used to detect legacy recaptures."""
+    if not isinstance(identity, dict) or any(
+        identity.get(field) is None for field in CAPTURE_CORE_FIELDS
+    ):
+        raise CatalogError("source_capture_core_identity_incomplete")
+    core = {field: identity[field] for field in CAPTURE_CORE_FIELDS}
+    payload = json.dumps(
+        {"version": 1, "identity": core}, sort_keys=True,
+        separators=(",", ":"), ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
 def _normalize_candidate_capture_identity(identity: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(identity, dict) or set(identity) != set(CAPTURE_IDENTITY_FIELDS):
         raise CatalogError("source_capture_identity_shape_invalid")
@@ -389,6 +429,7 @@ def _normalize_candidate_capture_identity(identity: dict[str, Any]) -> dict[str,
         value = _sha256(identity[field], field)
         assert value is not None
         normalized[field] = value
+    normalized["core_identity_sha256"] = source_capture_core_sha256(normalized)
     return normalized
 
 
@@ -444,11 +485,35 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
     ).fetchone()
     if version_row is not None and version_row[0] != str(SCHEMA_VERSION):
         raise CatalogError("catalog_schema_version_unsupported")
+    identity_version_row = connection.execute(
+        "SELECT meta_value FROM catalog_meta "
+        "WHERE meta_key='capture_identity_index_version'"
+    ).fetchone()
+    if (identity_version_row is not None
+            and identity_version_row[0] != str(CAPTURE_IDENTITY_INDEX_VERSION)):
+        raise CatalogError("capture_identity_index_version_unsupported")
     connection.executescript(_SCHEMA_SQL)
     connection.execute(
         "INSERT OR IGNORE INTO catalog_meta(meta_key, meta_value) VALUES (?, ?)",
         ("schema_version", str(SCHEMA_VERSION)),
     )
+    connection.execute(
+        "INSERT OR IGNORE INTO catalog_meta(meta_key, meta_value) VALUES (?, ?)",
+        ("capture_identity_index_version", str(CAPTURE_IDENTITY_INDEX_VERSION)),
+    )
+    state_row = connection.execute(
+        "SELECT meta_value FROM catalog_meta WHERE meta_key=?",
+        (CAPTURE_IDENTITY_INDEX_STATE_KEY,),
+    ).fetchone()
+    if state_row is None:
+        source_count = connection.execute(
+            "SELECT COUNT(*) FROM source_archives"
+        ).fetchone()[0]
+        initial_state = "ready" if source_count == 0 else "pending"
+        connection.execute(
+            "INSERT INTO catalog_meta(meta_key,meta_value) VALUES (?,?)",
+            (CAPTURE_IDENTITY_INDEX_STATE_KEY, initial_state),
+        )
 
 
 def _read_connection(path: Path) -> sqlite3.Connection | None:
@@ -470,6 +535,52 @@ def _read_connection(path: Path) -> sqlite3.Connection | None:
     except Exception:
         connection.close()
         raise
+
+
+def _capture_identity_index_status(connection: sqlite3.Connection) -> dict[str, Any]:
+    try:
+        version_row = connection.execute(
+            "SELECT meta_value FROM catalog_meta WHERE meta_key='capture_identity_index_version'"
+        ).fetchone()
+        state_row = connection.execute(
+            "SELECT meta_value FROM catalog_meta WHERE meta_key=?",
+            (CAPTURE_IDENTITY_INDEX_STATE_KEY,),
+        ).fetchone()
+        source_count = connection.execute(
+            "SELECT COUNT(*) FROM source_archives"
+        ).fetchone()[0]
+        index_count = connection.execute(
+            "SELECT COUNT(*) FROM source_capture_identity_index"
+        ).fetchone()[0]
+    except sqlite3.OperationalError:
+        return {"status": "migration_required", "source_count": None,
+                "indexed_count": None}
+    if (version_row is None
+            or version_row[0] != str(CAPTURE_IDENTITY_INDEX_VERSION)):
+        return {"status": "migration_required", "source_count": source_count,
+                "indexed_count": index_count}
+    if state_row is None:
+        return {"status": "migration_required", "source_count": source_count,
+                "indexed_count": index_count}
+    incomplete_count = connection.execute(
+        "SELECT COUNT(*) FROM source_capture_identity_index "
+        "WHERE identity_state='incomplete' OR "
+        "(identity_state='keyed' AND (capture_key_sha256 IS NULL OR capture_core_sha256 IS NULL)) "
+        "OR (identity_state='legacy_core' AND "
+        "(capture_key_sha256 IS NOT NULL OR capture_core_sha256 IS NULL))"
+    ).fetchone()[0]
+    if incomplete_count:
+        return {"status": "blocked", "source_count": source_count,
+                "indexed_count": index_count, "incomplete_count": incomplete_count}
+    if source_count != index_count:
+        return {"status": "incomplete", "source_count": source_count,
+                "indexed_count": index_count}
+    state = state_row[0]
+    if state not in {"ready", "pending", "blocked"}:
+        return {"status": "invalid", "source_count": source_count,
+                "indexed_count": index_count}
+    return {"status": state, "source_count": source_count,
+            "indexed_count": index_count}
 
 
 def read_running_source_reservations(
@@ -511,8 +622,9 @@ def read_source_archives_by_target_end(
     limit: int = MAX_CAPTURE_IDENTITY_SCAN_ROWS,
     root: Path | str | None = None, db_path: Path | str | None = None,
     source_root: Path | str | None = None,
+    capture_identity: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Read and revalidate target-window manifests and catalog coverage, without writes."""
+    """Read indexed identities, revalidate selected manifests, and detect catalog gaps."""
     if (isinstance(limit, bool) or not isinstance(limit, int)
             or not 1 <= limit <= MAX_PAGE_SIZE):
         raise CatalogError("capture_identity_read_limit_invalid")
@@ -522,6 +634,20 @@ def read_source_archives_by_target_end(
         workspace, source_root, "data/wildfire_refresh/operational_sources", "source_root"
     )
     path = resolve_database_path(root=workspace, db_path=db_path)
+    candidate_identity = (
+        _normalize_candidate_capture_identity(capture_identity)
+        if capture_identity is not None else None
+    )
+    candidate_key = (
+        source_capture_identity_sha256({
+            field: candidate_identity[field] for field in CAPTURE_IDENTITY_FIELDS
+        })
+        if candidate_identity is not None else None
+    )
+    candidate_core = (
+        source_capture_core_sha256(candidate_identity)
+        if candidate_identity is not None else None
+    )
     try:
         entries = [entry for entry in archive_path.iterdir()
                    if entry.is_dir() or entry.is_symlink()] if archive_path.exists() else []
@@ -545,16 +671,45 @@ def read_source_archives_by_target_end(
             "unindexed_count": len(entries), "limit": limit,
         }
     try:
+        index_state = _capture_identity_index_status(connection)
+        if index_state["status"] != "ready":
+            return {
+                "status": index_state["status"], "target_end_utc": target_end,
+                "count": None, "rows": [], "issues": [], "truncated": False,
+                "unindexed_count": None, "capture_identity_index": index_state,
+                "limit": limit,
+            }
         indexed_ids = {row[0] for row in connection.execute(
             "SELECT archive_id FROM source_archives"
         ).fetchall()}
-        count = connection.execute(
+        target_count = connection.execute(
             "SELECT COUNT(*) FROM source_archives WHERE target_end_utc=?", (target_end,)
         ).fetchone()[0]
+        join = (
+            "SELECT s.sequence,s.archive_id,s.status,s.manifest_sha256,s.target_end_utc,"
+            "i.capture_key_sha256,i.capture_core_sha256,i.identity_state,"
+            "i.target_end_utc AS indexed_target_end_utc,"
+            "i.manifest_sha256 AS indexed_manifest_sha256 "
+            "FROM source_archives AS s JOIN source_capture_identity_index AS i "
+            "ON i.archive_id=s.archive_id WHERE "
+        )
+        if candidate_identity is None:
+            matching_count = target_count
+            where = "i.target_end_utc=?"
+            parameters: tuple[Any, ...] = (target_end, limit)
+        else:
+            where = (
+                "i.capture_key_sha256=? OR i.capture_core_sha256=? OR "
+                "(i.identity_state='incomplete' AND i.target_end_utc=?)"
+            )
+            matching_count = connection.execute(
+                "SELECT COUNT(*) FROM source_capture_identity_index AS i "
+                "WHERE " + where,
+                (candidate_key, candidate_core, target_end),
+            ).fetchone()[0]
+            parameters = (candidate_key, candidate_core, target_end, limit)
         indexed_rows = connection.execute(
-            "SELECT sequence,archive_id,status,manifest_sha256,target_end_utc "
-            "FROM source_archives WHERE target_end_utc=? ORDER BY sequence LIMIT ?",
-            (target_end, limit),
+            join + where + " ORDER BY s.sequence LIMIT ?", parameters,
         ).fetchall()
     finally:
         connection.close()
@@ -577,6 +732,14 @@ def read_source_archives_by_target_end(
                 "status", "manifest_sha256", "target_end_utc",
             )):
                 raise CatalogError("catalog_source_manifest_mismatch")
+            identity = record["capture_identity"]
+            if any(identity.get(field) != indexed[indexed_field] for field, indexed_field in (
+                ("capture_key_sha256", "capture_key_sha256"),
+                ("core_identity_sha256", "capture_core_sha256"),
+                ("identity_state", "identity_state"),
+            )) or record.get("target_end_utc") != indexed["indexed_target_end_utc"] \
+                    or record.get("manifest_sha256") != indexed["indexed_manifest_sha256"]:
+                raise CatalogError("catalog_source_capture_identity_index_mismatch")
             record["sequence"] = indexed["sequence"]
             records.append(record)
         except Exception as error:
@@ -587,10 +750,11 @@ def read_source_archives_by_target_end(
     return {
         "status": "stale" if issues else "ready",
         "target_end_utc": target_end,
-        "count": count,
+        "count": target_count,
+        "matching_count": matching_count,
         "rows": records,
         "issues": issues[:20],
-        "truncated": count > len(indexed_rows),
+        "truncated": matching_count > len(indexed_rows),
         "unindexed_count": sum(
             1 for entry in entries if entry.is_symlink() or entry.name not in indexed_ids
         ),
@@ -618,6 +782,29 @@ def _upsert_source(connection: sqlite3.Connection, record: dict[str, Any]) -> st
     existing = connection.execute(
         "SELECT * FROM source_archives WHERE archive_id = ?", (archive_id,)
     ).fetchone()
+    identity = record.get("capture_identity")
+    identity = identity if isinstance(identity, dict) else {}
+    capture_key = _sha256(
+        identity.get("capture_key_sha256"), "capture_key_sha256", allow_none=True
+    )
+    core_hash = _sha256(
+        identity.get("core_identity_sha256"), "capture_core_sha256", allow_none=True
+    )
+    if capture_key is not None and core_hash is None:
+        raise CatalogError("source_capture_core_identity_missing")
+    identity_state = (
+        "keyed" if capture_key is not None else
+        "legacy_core" if core_hash is not None else "incomplete"
+    )
+    if existing is not None and existing["status"] == "running":
+        reservation = connection.execute(
+            "SELECT capture_key_sha256,capture_core_sha256,identity_state "
+            "FROM source_capture_identity_index WHERE archive_id=?", (archive_id,)
+        ).fetchone()
+        if reservation is not None and reservation["identity_state"] != "incomplete":
+            if (reservation["capture_key_sha256"] != capture_key
+                    or reservation["capture_core_sha256"] != core_hash):
+                raise CatalogError("source_archive_reservation_capture_identity_mismatch")
     values = (status, manifest_hash, target_end, created)
     if existing is None:
         connection.execute(
@@ -627,19 +814,43 @@ def _upsert_source(connection: sqlite3.Connection, record: dict[str, Any]) -> st
             "VALUES (?,?,?,?,?,?,?,?,?)",
             (archive_id, *values, defaults[0], defaults[1], defaults[2], defaults[3]),
         )
-        return "inserted"
-    old_values = tuple(existing[key] for key in (
-        "status", "manifest_sha256", "target_end_utc", "created_at_utc"
-    ))
-    if old_values == values:
-        return "unchanged"
+        outcome = "inserted"
+    else:
+        old_values = tuple(existing[key] for key in (
+            "status", "manifest_sha256", "target_end_utc", "created_at_utc"
+        ))
+        if old_values == values:
+            outcome = "unchanged"
+        else:
+            connection.execute(
+                "UPDATE source_archives SET status=?,manifest_sha256=?,target_end_utc=?,"
+                "created_at_utc=?,retry_state=?,retry_count=?,next_retry_utc=NULL,"
+                "review_state=?,review_reason=?,last_error=NULL WHERE archive_id=?",
+                (*values, defaults[0], defaults[1], defaults[2], defaults[3], archive_id),
+            )
+            outcome = "updated"
+
     connection.execute(
-        "UPDATE source_archives SET status=?,manifest_sha256=?,target_end_utc=?,"
-        "created_at_utc=?,retry_state=?,retry_count=?,next_retry_utc=NULL,"
-        "review_state=?,review_reason=?,last_error=NULL WHERE archive_id=?",
-        (*values, defaults[0], defaults[1], defaults[2], defaults[3], archive_id),
+        "INSERT INTO source_capture_identity_index "
+        "(archive_id,capture_key_sha256,capture_core_sha256,identity_state,target_end_utc,manifest_sha256) "
+        "VALUES (?,?,?,?,?,?) ON CONFLICT(archive_id) DO UPDATE SET "
+        "capture_key_sha256=excluded.capture_key_sha256,"
+        "capture_core_sha256=excluded.capture_core_sha256,"
+        "identity_state=excluded.identity_state,target_end_utc=excluded.target_end_utc,"
+        "manifest_sha256=excluded.manifest_sha256",
+        (archive_id, capture_key, core_hash, identity_state, target_end, manifest_hash),
     )
-    return "updated"
+    identity_meta = connection.execute(
+        "SELECT meta_value FROM catalog_meta WHERE meta_key=?",
+        (CAPTURE_IDENTITY_INDEX_STATE_KEY,),
+    ).fetchone()
+    if (identity_meta is not None and identity_meta[0] == "ready"
+            and identity_state == "incomplete"):
+        connection.execute(
+            "UPDATE catalog_meta SET meta_value='blocked' WHERE meta_key=?",
+            (CAPTURE_IDENTITY_INDEX_STATE_KEY,),
+        )
+    return outcome
 
 
 def _upsert_snapshot(connection: sqlite3.Connection, record: dict[str, Any]) -> str:
@@ -708,10 +919,18 @@ def reserve_source_archive(
         _normalize_candidate_capture_identity(capture_identity)
         if capture_identity is not None else None
     )
-    capture_key = (
-        source_capture_identity_sha256(normalized_identity)
-        if normalized_identity is not None else None
-    )
+    if normalized_identity is None:
+        raise CatalogError("source_capture_identity_required")
+    capture_key = source_capture_identity_sha256({
+        field: normalized_identity[field] for field in CAPTURE_IDENTITY_FIELDS
+    })
+    capture_core = source_capture_core_sha256(normalized_identity)
+    reservation_identity = {
+        **normalized_identity,
+        "capture_key_sha256": capture_key,
+        "core_identity_sha256": capture_core,
+        "identity_state": "keyed",
+    }
     source_path = _archive_root(
         workspace, source_root, "data/wildfire_refresh/operational_sources", "source_root"
     )
@@ -721,6 +940,7 @@ def reserve_source_archive(
     record = {
         "archive_id": archive_id, "status": "running", "manifest_sha256": None,
         "target_end_utc": target_end, "created_at_utc": created,
+        "capture_identity": reservation_identity,
     }
     path = resolve_database_path(root=workspace, db_path=db_path)
     with _write_connection(path) as connection:
@@ -741,6 +961,12 @@ def reserve_source_archive(
                 f"source_archive_reservation_in_progress:{running['archive_id']}"
             )
 
+        index_state = _capture_identity_index_status(connection)
+        if index_state["status"] != "ready":
+            raise CatalogError(
+                f"source_capture_identity_index_{index_state['status']}"
+            )
+
         indexed_ids = {row[0] for row in connection.execute(
             "SELECT archive_id FROM source_archives"
         ).fetchall()}
@@ -757,41 +983,54 @@ def reserve_source_archive(
                     f"source_archive_catalog_backfill_required:{entry.name[:80]}"
                 )
 
-        if normalized_identity is not None:
-            matching_count = connection.execute(
-                "SELECT COUNT(*) FROM source_archives WHERE target_end_utc=?",
-                (target_end,),
-            ).fetchone()[0]
-            if matching_count > MAX_CAPTURE_IDENTITY_SCAN_ROWS:
-                raise CatalogError("source_capture_identity_scan_limit_exceeded")
-            existing_rows = connection.execute(
-                "SELECT sequence,archive_id,status,manifest_sha256,target_end_utc "
-                "FROM source_archives WHERE target_end_utc=? ORDER BY sequence LIMIT ?",
-                (target_end, MAX_CAPTURE_IDENTITY_SCAN_ROWS),
-            ).fetchall()
-            for indexed in existing_rows:
-                try:
-                    old = _read_source_record(workspace, source_path, indexed["archive_id"])
-                    if any(old.get(key) != indexed[key] for key in (
-                        "status", "manifest_sha256", "target_end_utc",
-                    )):
-                        raise CatalogError("catalog_source_manifest_mismatch")
-                except Exception as error:
-                    raise CatalogError("source_capture_identity_catalog_stale") from error
+        matching_where = (
+            "i.capture_key_sha256=? OR i.capture_core_sha256=? OR "
+            "(i.identity_state='incomplete' AND i.target_end_utc=?)"
+        )
+        matching_count = connection.execute(
+            "SELECT COUNT(*) FROM source_capture_identity_index AS i WHERE " + matching_where,
+            (capture_key, capture_core, target_end),
+        ).fetchone()[0]
+        if matching_count > MAX_CAPTURE_IDENTITY_SCAN_ROWS:
+            raise CatalogError("source_capture_identity_scan_limit_exceeded")
+        existing_rows = connection.execute(
+            "SELECT s.sequence,s.archive_id,s.status,s.manifest_sha256,s.target_end_utc,"
+            "i.capture_key_sha256,i.capture_core_sha256,i.identity_state,"
+            "i.target_end_utc AS indexed_target_end_utc,"
+            "i.manifest_sha256 AS indexed_manifest_sha256 "
+            "FROM source_archives AS s JOIN source_capture_identity_index AS i "
+            "ON i.archive_id=s.archive_id WHERE " + matching_where +
+            " ORDER BY s.sequence LIMIT ?",
+            (capture_key, capture_core, target_end, MAX_CAPTURE_IDENTITY_SCAN_ROWS),
+        ).fetchall()
+        for indexed in existing_rows:
+            try:
+                old = _read_source_record(workspace, source_path, indexed["archive_id"])
+                if any(old.get(key) != indexed[key] for key in (
+                    "status", "manifest_sha256", "target_end_utc",
+                )):
+                    raise CatalogError("catalog_source_manifest_mismatch")
                 old_identity = old["capture_identity"]
-                if old_identity.get("capture_key_sha256") == capture_key:
-                    raise CatalogError(
-                        f"source_archive_capture_already_exists:{indexed['archive_id']}"
-                    )
-                if _capture_core_matches(old_identity, normalized_identity):
-                    raise CatalogError(
-                        f"source_archive_capture_requires_explicit_refresh:{indexed['archive_id']}"
-                    )
-                if (old_identity.get("capture_key_sha256") is None
-                        and old_identity.get("core_complete") is not True):
-                    raise CatalogError(
-                        f"source_archive_legacy_identity_ambiguous:{indexed['archive_id']}"
-                    )
+                if (old_identity.get("capture_key_sha256") != indexed["capture_key_sha256"]
+                        or old_identity.get("core_identity_sha256") != indexed["capture_core_sha256"]
+                        or old_identity.get("identity_state") != indexed["identity_state"]
+                        or indexed["target_end_utc"] != indexed["indexed_target_end_utc"]
+                        or indexed["manifest_sha256"] != indexed["indexed_manifest_sha256"]):
+                    raise CatalogError("catalog_source_capture_identity_index_mismatch")
+            except Exception as error:
+                raise CatalogError("source_capture_identity_catalog_stale") from error
+            if indexed["identity_state"] == "incomplete":
+                raise CatalogError(
+                    f"source_archive_legacy_identity_ambiguous:{indexed['archive_id']}"
+                )
+            if indexed["capture_key_sha256"] == capture_key:
+                raise CatalogError(
+                    f"source_archive_capture_already_exists:{indexed['archive_id']}"
+                )
+            if indexed["capture_core_sha256"] == capture_core:
+                raise CatalogError(
+                    f"source_archive_capture_requires_explicit_refresh:{indexed['archive_id']}"
+                )
 
         if candidate.exists():
             raise CatalogError("source_archive_path_already_exists")
@@ -1019,6 +1258,34 @@ def _apply_records(
             raise CatalogError("snapshot_manifest_changed_during_backfill")
         snapshot_counts[_upsert_snapshot(connection, current)] += 1
     counts["snapshots"] = snapshot_counts
+
+    catalog_source_ids = {
+        row[0] for row in connection.execute(
+            "SELECT archive_id FROM source_archives"
+        ).fetchall()
+    }
+    indexed_source_ids = {
+        row[0] for row in connection.execute(
+            "SELECT archive_id FROM source_capture_identity_index"
+        ).fetchall()
+    }
+    expected_source_ids = set(source_records)
+    incomplete_count = connection.execute(
+        "SELECT COUNT(*) FROM source_capture_identity_index "
+        "WHERE identity_state='incomplete'"
+    ).fetchone()[0]
+    if (plan["sources"]["invalid"] or plan["sources"]["scanned"] != len(source_records)
+            or catalog_source_ids != expected_source_ids
+            or indexed_source_ids != catalog_source_ids or incomplete_count):
+        identity_index_state = "blocked"
+    else:
+        identity_index_state = "ready"
+    connection.execute(
+        "INSERT INTO catalog_meta(meta_key,meta_value) VALUES (?,?) "
+        "ON CONFLICT(meta_key) DO UPDATE SET meta_value=excluded.meta_value",
+        (CAPTURE_IDENTITY_INDEX_STATE_KEY, identity_index_state),
+    )
+    counts["capture_identity_index"] = {identity_index_state: 1}
     connection.commit()
     return counts
 
@@ -1059,6 +1326,7 @@ def execute_backfill(
             "invalid": plan["snapshots"]["invalid"],
             **counts["snapshots"],
         },
+        "capture_identity_index": counts["capture_identity_index"],
         "issues": {
             "sources": plan["sources"]["issues"],
             "snapshots": plan["snapshots"]["issues"],

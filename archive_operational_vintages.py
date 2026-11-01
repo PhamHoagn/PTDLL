@@ -220,6 +220,7 @@ def _capture_identity_check(
     try:
         scan = operational_catalog.read_source_archives_by_target_end(
             target_end, root=ROOT, db_path=CATALOG_DB_PATH, source_root=ARCHIVE_ROOT,
+            capture_identity=candidate,
         )
     except Exception as error:
         return {
@@ -236,14 +237,14 @@ def _capture_identity_check(
     if scan.get("status") != "ready":
         return {
             "status": "stale", "target_end_utc": target_end.isoformat(),
-            "prior_count": scan.get("count"),
+            "prior_count": scan.get("matching_count", scan.get("count")),
             "issues": scan.get("issues", [])[:20],
             "blockers": ["source_capture_identity_catalog_backfill_or_reconciliation_required"],
         }
     if scan.get("truncated") is True:
         return {
             "status": "truncated", "target_end_utc": target_end.isoformat(),
-            "prior_count": scan.get("count"),
+            "prior_count": scan.get("matching_count", scan.get("count")),
             "blockers": ["source_capture_identity_scan_truncated"],
         }
 
@@ -281,7 +282,8 @@ def _capture_identity_check(
         )
     return {
         "status": "blocked" if blockers else "ready",
-        "target_end_utc": target_end.isoformat(), "prior_count": scan.get("count"),
+        "target_end_utc": target_end.isoformat(),
+        "prior_count": scan.get("matching_count", scan.get("count")),
         "duplicate_archive_ids": duplicate_ids,
         "ambiguous_legacy_archive_ids": ambiguous_ids,
         "same_core_archive_ids": refresh_ids,

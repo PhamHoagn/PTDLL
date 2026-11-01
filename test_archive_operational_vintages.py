@@ -404,10 +404,12 @@ def test_plan_and_execute_block_on_orphan_running_reservation(monkeypatch):
         archive_root = Path(temp_dir) / "sources"
         archive_root.mkdir()
         _patch_collection_plan_inputs(monkeypatch, archive_root)
+        candidate = archive.create_plan(_collection_plan_args())["capture_identity"]
         archive.operational_catalog.reserve_source_archive(
             "vintage_running_orphan", "2026-11-02T00:00:00Z",
             root=archive.ROOT, db_path=archive.CATALOG_DB_PATH,
             source_root=archive_root, created_at_utc="2026-11-01T00:00:00Z",
+            capture_identity=candidate,
         )
 
         plan = archive.create_plan(_collection_plan_args())
@@ -442,10 +444,12 @@ def test_plan_reports_running_manifest_for_manual_reconciliation(monkeypatch):
         archive_root.mkdir()
         _patch_collection_plan_inputs(monkeypatch, archive_root)
         archive_id = "vintage_running_manifest"
+        candidate = archive.create_plan(_collection_plan_args())["capture_identity"]
         archive.operational_catalog.reserve_source_archive(
             archive_id, "2026-11-02T00:00:00Z", root=archive.ROOT,
             db_path=archive.CATALOG_DB_PATH, source_root=archive_root,
             created_at_utc="2026-11-01T00:00:00Z",
+            capture_identity=candidate,
         )
         archive_dir = archive_root / archive_id
         archive_dir.mkdir()
@@ -545,7 +549,7 @@ def test_plan_blocks_incomplete_same_window_legacy_manifest(monkeypatch):
         plan = archive.create_plan(_collection_plan_args())
 
         assert plan["status"] == "blocked"
-        assert "source_archive_legacy_identity_ambiguous:vintage_legacy_ambiguous" in (
+        assert "source_capture_identity_catalog_backfill_or_reconciliation_required" in (
             plan["blockers"]
         )
 

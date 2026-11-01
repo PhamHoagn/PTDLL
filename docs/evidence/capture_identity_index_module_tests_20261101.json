@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "evidence_id": "capture_identity_index_module_tests_20261101",
+  "captured_at_local": "2026-11-01 14:49:49 +07:00",
+  "captured_at_utc": "2026-11-01T07:49:49Z",
+  "scope": "source capture identity projection, explicit legacy index backfill, target_end drift detection, and offline collector preflight",
+  "command": ".venv\\Scripts\\python.exe -m pytest -q --basetemp=D:\\PTDLL\\.pytest_identity_index_final_20261101 -p no:cacheprovider test_wildfire_operational_catalog.py test_archive_operational_vintages.py",
+  "exit_code": 0,
+  "result": {
+    "passed": 47,
+    "failed": 0,
+    "duration_seconds": 2.28
+  },
+  "provider_requests_performed": false,
+  "trainer_invoked": false,
+  "training_data_created": false,
+  "temporary_files_on_d": true,
+  "notes": "Fixtures used temporary D: workspaces. Tests verified identity lookup independent of target_end_utc, fail-closed stale catalog handling, explicit index migration, and preservation of retry/review state. No provider call, training run, or user catalog migration occurred."
+}

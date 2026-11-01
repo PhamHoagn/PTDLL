@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "evidence_id": "full_suite_after_capture_identity_index_20261101",
+  "captured_at_local": "2026-11-01 14:49:49 +07:00",
+  "captured_at_utc": "2026-11-01T07:49:49Z",
+  "scope": "full repository pytest suite after capture identity index, explicit backfill, and offline operations route coverage",
+  "command": ".venv\\Scripts\\python.exe -m pytest -q --basetemp=D:\\PTDLL\\.pytest_identity_suite_final_20261101 -p no:cacheprovider",
+  "test_files_discovered": 31,
+  "exit_code": 0,
+  "result": {
+    "passed": 382,
+    "failed": 0,
+    "duration_seconds": 15.95
+  },
+  "provider_requests_performed": false,
+  "trainer_invoked": false,
+  "training_data_created": false,
+  "temporary_files_on_d": true,
+  "notes": "The suite uses fixture and mocked provider tests. Pytest temporary files were stored on D:. No provider request, model training run, or training data creation was performed; the actual project catalog was not migrated."
+}

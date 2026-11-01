@@ -256,11 +256,15 @@ def test_retry_wait_and_review_state_control_due_page(tmp_path: Path) -> None:
 
 def test_source_reservation_precedes_manifest_registration_and_keeps_sequence(tmp_path: Path) -> None:
     archive_id = "vintage_20261001_reserved"
+    identity = _capture_identity()
     reservation = catalog.reserve_source_archive(
-        archive_id, PAST, root=tmp_path, created_at_utc=PAST
+        archive_id, PAST, root=tmp_path, created_at_utc=PAST,
+        capture_identity=identity,
     )
     active = catalog.read_running_source_reservations(root=tmp_path)
-    directory, _digest = _source_manifest(tmp_path, archive_id)
+    directory, _digest = _source_manifest(
+        tmp_path, archive_id, overrides=_capture_manifest_fields(identity, include_key=True),
+    )
     registered = catalog.register_source_archive(archive_id, root=tmp_path)
     repeated = catalog.register_source_archive(archive_id, root=tmp_path)
 
@@ -276,10 +280,15 @@ def test_source_reservation_precedes_manifest_registration_and_keeps_sequence(tm
 
 
 def test_only_one_source_archive_reservation_can_run_at_a_time(tmp_path: Path) -> None:
-    first = catalog.reserve_source_archive("vintage_serial_first", PAST, root=tmp_path)
+    identity = _capture_identity()
+    first = catalog.reserve_source_archive(
+        "vintage_serial_first", PAST, root=tmp_path, capture_identity=identity,
+    )
 
     with pytest.raises(catalog.CatalogError, match="source_archive_reservation_in_progress"):
-        catalog.reserve_source_archive("vintage_serial_second", PAST, root=tmp_path)
+        catalog.reserve_source_archive(
+            "vintage_serial_second", PAST, root=tmp_path, capture_identity=identity,
+        )
 
     reservations = catalog.read_running_source_reservations(root=tmp_path)
     assert first["status"] == "reserved"
@@ -300,17 +309,122 @@ def test_source_capture_identity_is_rechecked_inside_reservation_transaction(tmp
 
     with pytest.raises(catalog.CatalogError, match="source_archive_capture_already_exists"):
         catalog.reserve_source_archive(
-            "vintage_duplicate_attempt", "2026-10-02T00:00:00Z",
+            "vintage_duplicate_attempt", "2026-10-03T00:00:00Z",
             root=tmp_path, capture_identity=identity,
         )
 
     page = catalog.read_source_archives_by_target_end(
-        "2026-10-02T00:00:00Z", root=tmp_path,
+        "2026-10-03T00:00:00Z", root=tmp_path, capture_identity=identity,
     )
     assert page["status"] == "ready"
+    assert page["count"] == 0
+    assert page["matching_count"] == 1
     assert [row["archive_id"] for row in page["rows"]] == ["vintage_prior_capture"]
     assert page["rows"][0]["capture_identity"]["capture_key_sha256"] == (
         catalog.source_capture_identity_sha256(identity)
+    )
+
+
+def test_capture_identity_index_finds_same_capture_after_target_end_drift(
+    tmp_path: Path,
+) -> None:
+    identity = _capture_identity()
+    _source_manifest(
+        tmp_path, "vintage_target_drift",
+        overrides={
+            "target_end_exclusive_utc": "2026-10-02T00:00:00Z",
+            **_capture_manifest_fields(identity, include_key=True),
+        },
+    )
+    catalog.register_source_archive("vintage_target_drift", root=tmp_path)
+    database = catalog.resolve_database_path(root=tmp_path)
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE source_archives SET target_end_utc=? WHERE archive_id=?",
+            (PAST, "vintage_target_drift"),
+        )
+
+    preflight = catalog.read_source_archives_by_target_end(
+        PAST, root=tmp_path, capture_identity=identity,
+    )
+    assert preflight["status"] == "stale"
+    assert preflight["issues"][0]["reason"].endswith(
+        "catalog_source_manifest_mismatch"
+    )
+    with pytest.raises(catalog.CatalogError, match="source_capture_identity_catalog_stale"):
+        catalog.reserve_source_archive(
+            "vintage_target_drift_duplicate", PAST, root=tmp_path,
+            capture_identity=identity,
+        )
+
+
+def test_capture_identity_reservation_requires_candidate_identity(tmp_path: Path) -> None:
+    with pytest.raises(catalog.CatalogError, match="source_capture_identity_required"):
+        catalog.reserve_source_archive("vintage_without_identity", PAST, root=tmp_path)
+
+
+def test_future_capture_identity_index_version_is_read_only_blocked(tmp_path: Path) -> None:
+    database = catalog.initialize_catalog(root=tmp_path)
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "UPDATE catalog_meta SET meta_value='99' "
+            "WHERE meta_key='capture_identity_index_version'"
+        )
+
+    status = catalog.read_source_archives_by_target_end(
+        PAST, root=tmp_path, capture_identity=_capture_identity(),
+    )
+    assert status["status"] == "migration_required"
+    with pytest.raises(
+        catalog.CatalogError, match="capture_identity_index_version_unsupported",
+    ):
+        catalog.execute_backfill(root=tmp_path)
+
+
+def test_legacy_capture_identity_index_backfill_is_explicit_and_preserves_work_state(
+    tmp_path: Path,
+) -> None:
+    identity = _capture_identity()
+    archive_id = "vintage_identity_index_migration"
+    _source_manifest(
+        tmp_path, archive_id,
+        overrides=_capture_manifest_fields(identity, include_key=True),
+    )
+    catalog.register_source_archive(archive_id, root=tmp_path)
+    catalog.update_retry_state(
+        "source", archive_id, retry_state="retry_wait", retry_count=4,
+        next_retry_utc="2026-10-04T00:00:00Z", review_state="required",
+        review_reason="preserve while rebuilding index", root=tmp_path,
+    )
+    database = catalog.resolve_database_path(root=tmp_path)
+    with sqlite3.connect(database) as connection:
+        connection.execute("DROP TABLE source_capture_identity_index")
+        connection.execute(
+            "DELETE FROM catalog_meta WHERE meta_key IN "
+            "('capture_identity_index_version',?)",
+            (catalog.CAPTURE_IDENTITY_INDEX_STATE_KEY,),
+        )
+
+    before = catalog.read_source_archives_by_target_end(
+        PAST, root=tmp_path, capture_identity=identity,
+    )
+    assert before["status"] == "migration_required"
+    migrated = catalog.execute_backfill(root=tmp_path)
+    after = catalog.read_source_archives_by_target_end(
+        PAST, root=tmp_path, capture_identity=identity,
+    )
+    with sqlite3.connect(database) as connection:
+        work_state = connection.execute(
+            "SELECT retry_state,retry_count,next_retry_utc,review_state,review_reason "
+            "FROM source_archives WHERE archive_id=?", (archive_id,),
+        ).fetchone()
+
+    assert migrated["capture_identity_index"] == {"ready": 1}
+    assert after["status"] == "ready"
+    assert [row["archive_id"] for row in after["rows"]] == [archive_id]
+    assert work_state == (
+        "retry_wait", 4, "2026-10-04T00:00:00.000000Z", "required",
+        "preserve while rebuilding index",
     )
 
 
@@ -354,7 +468,7 @@ def test_source_capture_reservation_fails_closed_for_incomplete_legacy_identity(
     )
     catalog.register_source_archive("vintage_legacy_incomplete", root=tmp_path)
 
-    with pytest.raises(catalog.CatalogError, match="source_archive_legacy_identity_ambiguous"):
+    with pytest.raises(catalog.CatalogError, match="source_capture_identity_index_blocked"):
         catalog.reserve_source_archive(
             "vintage_legacy_maybe_duplicate", "2026-10-02T00:00:00Z",
             root=tmp_path, capture_identity=identity,
@@ -362,10 +476,16 @@ def test_source_capture_reservation_fails_closed_for_incomplete_legacy_identity(
 
 
 def test_same_running_archive_id_cannot_be_reserved_twice(tmp_path: Path) -> None:
-    catalog.reserve_source_archive("vintage_same_running", PAST, root=tmp_path)
+    catalog.reserve_source_archive(
+        "vintage_same_running", PAST, root=tmp_path,
+        capture_identity=_capture_identity(),
+    )
 
     with pytest.raises(catalog.CatalogError, match="source_archive_id_already_reserved"):
-        catalog.reserve_source_archive("vintage_same_running", PAST, root=tmp_path)
+        catalog.reserve_source_archive(
+            "vintage_same_running", PAST, root=tmp_path,
+            capture_identity=_capture_identity(),
+        )
 
 
 def test_capture_identity_read_blocks_unindexed_archive_directories(tmp_path: Path) -> None:
