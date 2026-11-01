@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "contract_id": "wildfire_operational_forecast_24h_v1",
+  "row_grain": "one Gold-eligible grid cell per forecast issue time and source vintage",
+  "key_columns": [
+    "grid_id",
+    "issue_time_utc",
+    "source_vintage_id"
+  ],
+  "target_window": {
+    "start_inclusive": "issue_time_utc",
+    "end_exclusive": "issue_time_utc + 24 hours",
+    "timezone": "UTC"
+  },
+  "predictors": [
+    {"name": "forest_fraction", "dtype": "float32", "unit": "fraction", "source": "pinned Gold grid"},
+    {"name": "elevation_center_m", "dtype": "float32", "unit": "m", "source": "pinned Gold grid"},
+    {"name": "slope_estimate_deg", "dtype": "float32", "unit": "degree", "source": "pinned Gold grid"},
+    {"name": "forecast_temperature_mean_24h_c", "dtype": "float32", "unit": "degree_C", "source": "forecast temperature_2m_c, target-window mean"},
+    {"name": "forecast_temperature_max_24h_c", "dtype": "float32", "unit": "degree_C", "source": "forecast temperature_2m_c, target-window maximum"},
+    {"name": "forecast_temperature_min_24h_c", "dtype": "float32", "unit": "degree_C", "source": "forecast temperature_2m_c, target-window minimum"},
+    {"name": "forecast_relative_humidity_mean_24h_pct", "dtype": "float32", "unit": "percent", "source": "forecast relative_humidity_2m_pct, target-window mean"},
+    {"name": "forecast_relative_humidity_min_24h_pct", "dtype": "float32", "unit": "percent", "source": "forecast relative_humidity_2m_pct, target-window minimum"},
+    {"name": "forecast_precipitation_sum_24h_mm", "dtype": "float32", "unit": "mm", "source": "forecast precipitation_mm, target-window sum"},
+    {"name": "forecast_wind_speed_mean_24h_ms", "dtype": "float32", "unit": "m/s", "source": "forecast wind_speed_10m_ms, target-window mean"},
+    {"name": "forecast_wind_speed_max_24h_ms", "dtype": "float32", "unit": "m/s", "source": "forecast wind_speed_10m_ms, target-window maximum"}
+  ],
+  "feature_availability": {
+    "required_by": "issue_time_utc",
+    "availability_timestamp_column": "weather_available_at_utc",
+    "requires_response_received_by_issue_time": true,
+    "requires_provider_publication_time_verified": false,
+    "local_response_receipt_before_issue_is_sufficient": true,
+    "semantics": "collector_recorded_response_receipt_before_issue; provider_publication_time_unverified; host_clock_not_independently_attested"
+  },
+  "excluded_from_predictors": [
+    "center_lon",
+    "center_lat",
+    "weather_distance_km",
+    "weather_model",
+    "weather_run_time_utc",
+    "weather_available_at_utc",
+    "weather_provider_publication_time_verified",
+    "weather_asof_status",
+    "archive_manifest_sha256",
+    "weather_response_sha256",
+    "weather_hourly_sha256",
+    "firms_availability_response_sha256",
+    "gold_run_id",
+    "gold_manifest_sha256",
+    "gold_grid_sha256",
+    "label_detection_any",
+    "label_status",
+    "label_available_at_utc",
+    "label_vintage_id",
+    "training_ready"
+  ],
+  "label_contract_id": "firms_matured_cell_window_event_24h_v1",
+  "evaluation": {
+    "split_unit": "forecast_issue_time_vintage",
+    "ordering": "chronological",
+    "partitions": ["train", "calibration", "validation", "test"],
+    "unknown_label_policy": "exclude; never map unknown to zero",
+    "class_support_policy": "thresholds must be declared in a versioned evaluation policy before training"
+  }
+}

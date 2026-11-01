@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "policy_id": "operational_wildfire_evaluation_policy_v1",
+  "policy_status": "draft_inactive",
+  "feature_contract_id": "wildfire_operational_forecast_24h_v1",
+  "label_contract_id": "firms_matured_cell_window_event_24h_v1",
+  "split": {
+    "unit": "issue_time_utc; all source vintages at one issue time stay together",
+    "ordering": "chronological_ascending",
+    "partition_order": ["train", "calibration", "validation", "test"],
+    "cutoffs_utc": {
+      "calibration_start_utc": null,
+      "validation_start_utc": null,
+      "test_start_utc": null
+    },
+    "cutoff_policy": "freeze explicit UTC cutoffs per evaluation generation; never move a prior test vintage into training",
+    "minimum_groups_per_partition": 3,
+    "target_window_hours": 24,
+    "purge_cross_boundary_target_windows": true,
+    "require_non_overlapping_target_windows_between_partitions": true
+  },
+  "class_support": {
+    "minimum_positive_rows_per_partition": null,
+    "minimum_negative_rows_per_partition": null,
+    "minimum_positive_issue_groups_per_partition": null,
+    "minimum_negative_issue_groups_per_partition": null,
+    "minimum_positive_issue_dates_per_partition": null,
+    "minimum_negative_issue_dates_per_partition": null,
+    "minimum_positive_iso_weeks_per_partition": null,
+    "minimum_negative_iso_weeks_per_partition": null,
+    "training_negatives_must_be_at_least_training_positives": true
+  },
+  "training": {
+    "model_candidates": ["lr", "rf"],
+    "random_seed": 42,
+    "selection_metric": "validation_average_precision",
+    "probability_calibration": "sigmoid_on_calibration_partition",
+    "deployment_status": "research_only_not_deployment_ready",
+    "operational_use_allowed": false,
+    "unknown_label_policy": "exclude_and_record_count"
+  },
+  "viirs_qa_provenance": {
+    "qa_policy_id": "viirs_raw_fire_mask_algorithm_qa_counting_v1",
+    "qa_policy_path": null,
+    "qa_policy_sha256": null,
+    "product_guide_path": null,
+    "product_guide_sha256": null,
+    "allowed_product_pairs": [
+      {
+        "fire_product_short_name": "VJ114",
+        "fire_product_version": "002",
+        "geolocation_product_short_name": "VJ103MODLL",
+        "geolocation_product_version": "021"
+      },
+      {
+        "fire_product_short_name": "VJ214",
+        "fire_product_version": "002",
+        "geolocation_product_short_name": "VJ203MODLL",
+        "geolocation_product_version": "021"
+      }
+    ],
+    "interpretation_limit": "source provenance only; raw class and QA counts do not establish per-cell observation opportunity"
+  },
+  "trusted_settlement_verifier": {
+    "verifier_id": "wildfire_settled_label_verifier_v1",
+    "verifier_code_path": null,
+    "verifier_code_sha256": null,
+    "activation": "blocked_until_independently_reviewed_verifier_hash_is_pinned"
+  }
+}

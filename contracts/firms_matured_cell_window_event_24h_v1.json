@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "contract_id": "firms_matured_cell_window_event_24h_v1",
+  "target_column": "label_detection_any",
+  "row_grain": "grid_id x issue_time_utc x source_vintage_id",
+  "window": {
+    "start_inclusive": "issue_time_utc",
+    "end_exclusive": "issue_time_utc + 24 hours",
+    "timezone": "UTC"
+  },
+  "states": {
+    "positive_settled": {"value": 1, "meaning": "at least one qualifying, spatially verified observation in the target window after maturity is verified"},
+    "negative_settled": {"value": 0, "meaning": "no qualifying observation and complete per-cell observation opportunity is verified for the full target window after maturity is verified"},
+    "unknown": {"value": null, "meaning": "coverage, observability, lineage, or maturity is missing or unverified"}
+  },
+  "required_columns": [
+    "label_detection_any",
+    "label_status",
+    "label_available_at_utc",
+    "label_vintage_id"
+  ],
+  "non_null_label_requirements": [
+    "provider maturity is verified by an immutable, hash-pinned proof",
+    "source and outcome lineage hashes are verified",
+    "target window is exactly [issue_time_utc, issue_time_utc + 24h) in UTC",
+    "label_available_at_utc is timezone-aware UTC and not earlier than target-window end"
+  ],
+  "negative_label_additional_requirements": [
+    "per-cell observation opportunity covers the full target window",
+    "the declared satellite/product coverage policy is independently verified",
+    "absence of a returned detection alone is never sufficient"
+  ],
+  "no_observation_semantics": "unknown_not_a_negative",
+  "forbidden_shortcuts": [
+    "FIRMS product-wide min_date/max_date range as proof of complete observation coverage",
+    "empty response as a negative label",
+    "positive-only observation evidence as a settled binary label",
+    "weak retrospective proxy labels as prospective ground truth"
+  ]
+}
