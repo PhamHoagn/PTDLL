@@ -1,0 +1,58 @@
+{
+  "evidence_id": "offline_operational_status_artifact_hash_20261101",
+  "captured_at_utc": "2026-11-01T09:42:19Z",
+  "scope": "bounded read-only SHA-256 verification in the offline assistant status route",
+  "project_root": "D:\\PTDLL",
+  "limits": {
+    "max_bytes_per_artifact": 1048576,
+    "max_bytes_per_status_request": 8388608,
+    "max_artifacts_per_manifest": 32,
+    "duplicate_reference_policy": "rehash each reference within the shared request budget; no result cache"
+  },
+  "verification": {
+    "command": ".venv\\Scripts\\python.exe -m pytest -q --basetemp=D:\\PTDLL\\.pytest_assistant_integrity_summary_final_20261101 -p no:cacheprovider test_wildfire_assistant.py",
+    "exit_code": 0,
+    "passed": 58,
+    "failed": 0,
+    "duration_seconds": 0.89,
+    "temporary_root_on_d": true,
+    "covered_cases": [
+      "matching digest verifies",
+      "same-size content tampering downgrades the displayed source archive and status count to unverified",
+      "oversized files are skipped without reading bytes",
+      "request byte budget is shared across artifacts",
+      "duplicate artifact references are rehashed without result caching and consume request budget",
+      "same-size content mutation with preserved mtime between duplicate references is detected",
+      "opened-handle identity mismatch is reported unavailable without reading bytes",
+      "root-relative outcome artifact paths remain confined and verifiable",
+      "pipeline status web panel exposes verified, mismatch, invalid, unavailable, skipped and budget hash counts",
+      "pipeline status answer distinguishes size/hash mismatch, invalid and unavailable artifact counts"
+    ]
+  },
+  "frontend_syntax_check": {
+    "command": "node --check on the extracted inline script from web/wildfire_assistant.html",
+    "exit_code": 0,
+    "temporary_script_removed": true
+  },
+  "external_or_mutating_actions": {
+    "provider_calls": 0,
+    "external_network_requests": 0,
+    "live_http_or_browser_acceptance": false,
+    "project_data_written": false,
+    "training_runs": 0,
+    "scheduled_collection_installed": false
+  },
+  "limitations": [
+    "This records module tests using temporary test fixtures, not a live HTTP/browser check.",
+    "Only displayed eligible artifacts are rehashed; per-file, per-manifest and per-request limits may leave some digests unchecked.",
+    "The current operational archive is failed and has no completed artifact set to validate against live operational data."
+  ],
+  "technical_review": {
+    "reviewed_at_utc": "2026-11-01T09:41:28Z",
+    "reviewer": "technical_gate_review",
+    "finding": "Duplicate result caching is removed. Opened-handle identity is compared with path identity before and after hashing. The web panel displays invalid and unavailable counts, and the answer labels mismatches as size/hash rather than hash-only.",
+    "resolution": "Confirmed by independent read-only review. The 58-test assistant module run includes regressions for preserved-mtime duplicate mutation, opened-handle identity mismatch and all three displayed answer categories.",
+    "remaining_limit": "An in-place concurrent writer that preserves the same file identity, size and mtime during/after the read is not locked out; status is a bounded file snapshot, not a write lock.",
+    "followup_status": "complete"
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "observed_at_utc": "2026-11-01T03:30:54.593291Z",
+  "scope": "read-only Windows memory preflight before optional offline Qwen launch",
+  "assets": {
+    "model_path": "data/local_llm/Qwen3-4B-Q4_K_M.gguf",
+    "model_size_gib": 2.33,
+    "other_gguf_models_found": 0,
+    "llama_server_binary_present": true
+  },
+  "memory": {
+    "total_physical_gib": 23.73,
+    "available_physical_gib": 3.68,
+    "load_percent": 84,
+    "prior_combined_model_assistant_edge_peak_gib": 5.9,
+    "prior_measurement_host_gib": 23.73,
+    "comparison_is_advisory_not_validated_minimum": true
+  },
+  "preflight": {
+    "exit_code": 2,
+    "low_memory_warning_shown": true,
+    "launcher_prompts_before_key_creation_or_model_start": true,
+    "default_response": "N",
+    "model_server_started": false,
+    "cli_option": "--preflight-only",
+    "launcher_exit_code": 2,
+    "exited_before_prompt_key_creation_or_model_start": true,
+    "no_model_process_or_listener_after_run": true
+  },
+  "tests": {
+    "resource_check_tests": {
+      "passed": 3,
+      "failed": 0
+    },
+    "full_suite": {
+      "passed": 361,
+      "failed": 0,
+      "duration_seconds": 16.79,
+      "temp_root": "D:\\PTDLL\\.pytest_goal_full_20261101_preflight_only_a"
+    },
+    "launcher_preflight_order_test": {
+      "passed": true
+    },
+    "verified_at_utc": "2026-11-01T03:30:54.593291Z"
+  },
+  "runtime_state": {
+    "llama_server_process_running": false,
+    "scheduled_task_installed": false,
+    "ports_8080_8081_18080_listening": false
+  },
+  "provider_calls_performed": false,
+  "training_performed": false,
+  "packages_installed": false
+}

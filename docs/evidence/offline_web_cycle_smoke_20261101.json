@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "assistant": {
+    "host": "127.0.0.1",
+    "port": 18080,
+    "offline_llm_enabled_for_smoke": false,
+    "home_http_status": 200,
+    "home_contains_operations_panel": true,
+    "home_contains_settled_label_status": true,
+    "health_mode": "offline",
+    "health_effective_engine": "deterministic_offline",
+    "saved_run_count": 9,
+    "operations_mode": "offline_read_only",
+    "operations_read_only": true,
+    "external_requests_performed": false,
+    "label_bundle_status": "not_found",
+    "prospective_ready": false,
+    "status_question_engine": "deterministic_operational_status",
+    "status_answer_includes_bundle_discovery": true,
+    "metric_question_engine": "deterministic_offline",
+    "report_engine": "deterministic_report",
+    "report_characters": 4034,
+    "server_stopped_after_smoke": true,
+    "listener_left_open": false,
+    "browser_visual_acceptance_performed": false,
+    "inline_javascript_syntax_valid": true,
+    "latest_readiness_smoke": {
+      "effective_engine": "deterministic_offline",
+      "operations_mode": "offline_read_only",
+      "readiness_scope": "no_saved_cycle",
+      "preflight_cycle_id": null,
+      "prospective_ready": false,
+      "status_answer_clarifies_saved_cycle": true,
+      "page_mentions_recorded_readiness": true,
+      "server_stopped_after_smoke": true,
+      "listener_left_open": false
+    }
+  },
+  "tests": {
+    "command": ".\\.venv\\Scripts\\python.exe -B -m pytest test_wildfire_assistant.py test_wildfire_operational_cycle.py -p no:cacheprovider --basetemp D:\\PTDLL\\.pytest_codex_web_cycle_20261101",
+    "python": "3.12.10",
+    "pytest": "9.1.1",
+    "passed": 67,
+    "failed": 0,
+    "duration_seconds": 2.05,
+    "readiness_scope_regression": "test_operational_status_scopes_readiness_to_saved_cycle_preflight"
+  },
+  "cycle_dry_run": {
+    "status": "dry_run",
+    "collection_status": "dry_run",
+    "training_status": "blocked",
+    "training_ready": false,
+    "trainer_invoked": false,
+    "auto_train_requested": false,
+    "writes_or_network_requests_performed": false,
+    "blocker": "settled_label_bundle_root_missing"
+  },
+  "scope_note": "Loopback/API and HTML smoke only; no remote provider call, model training, scheduler installation, or Edge UI interaction.",
+  "full_suite": {
+    "passed": 355,
+    "failed": 0,
+    "duration_seconds": 23.96,
+    "includes_current_assistant_and_cycle_updates": true,
+    "covers_readiness_scope_wording_fix": true,
+    "includes_readiness_scope_regression": true
+  },
+  "smoke_checked_at_utc": "2026-11-01T02:51:16Z",
+  "recorded_at_utc": "2026-11-01T03:01:27Z",
+  "runtime_resources": {
+    "available_memory_gib_at_recheck": 3.5,
+    "qwen_server_started": false
+  }
+}

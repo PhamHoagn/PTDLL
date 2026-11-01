@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "observed_at_utc": "2026-11-01T03:09:00Z",
+  "model_assets": {
+    "llama_server_binary_present": true,
+    "qwen3_4b_q4_k_m_present": true,
+    "model_size_gib": 2.33,
+    "model_server_started": false
+  },
+  "resources": {
+    "available_gib_before_loopback_smoke": 3.44,
+    "available_gib_after_loopback_smoke": 3.09,
+    "qwen_start_recommended": false
+  },
+  "loopback_health": {
+    "mode": "offline",
+    "local_model_status": "unavailable",
+    "effective_engine": "deterministic_offline",
+    "fallback_copy_present": true,
+    "ram_check_copy_present": true,
+    "server_stopped_after_check": true,
+    "ports_18080_and_8081_closed_after_check": true,
+    "home_request_succeeded": true,
+    "unavailable_warn_predicate_excludes_fallback": true
+  },
+  "inline_javascript_parse": "passed; script not executed",
+  "documentation_updated": [
+    "README.md",
+    "docs/KICH_BAN_DEMO_BIG_DATA.md"
+  ],
+  "network_calls_performed": false
+}

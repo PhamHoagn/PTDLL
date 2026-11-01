@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "observed_at_utc": "2026-11-01T03:03:24Z",
+  "policy": "offline_only_no_provider_calls",
+  "training_plan": {
+    "command": ".\\.venv\\Scripts\\python.exe -B wildfire_operational_pipeline.py training-plan",
+    "exit_code": 0,
+    "status": "blocked",
+    "training_ready": false,
+    "label_bundle_status": "not_found",
+    "writes_performed": false,
+    "provider_requests_performed": false,
+    "trainer_invoked": false
+  },
+  "worker_dry_run": {
+    "command": ".\\.venv\\Scripts\\python.exe -B wildfire_operational_cycle.py",
+    "exit_code": 0,
+    "status": "dry_run",
+    "collection_status": "dry_run",
+    "training_status": "blocked",
+    "training_ready": false,
+    "trainer_invoked": false,
+    "auto_train_requested": false,
+    "writes_or_network_requests_performed": false,
+    "blocker": "settled_label_bundle_root_missing"
+  },
+  "local_state": {
+    "source_archive_id": "vintage_20261101T0000Z_20261031T0000Z_6dd826fa",
+    "source_archive_status": "failed",
+    "source_archive_artifacts": 0,
+    "settled_labels_directory_present": false,
+    "production_holdout_registry_present": false,
+    "evaluation_policy_status": "draft_inactive",
+    "scheduled_task_name": "PTDLL Wildfire Operational Capture",
+    "scheduled_task_installed": false
+  },
+  "external_requests_performed": false,
+  "training_performed": false
+}

@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "captured_at_utc": "2026-11-01T09:05:29Z",
+  "scope": "offline default-run configuration, unit checks, and browser-runtime discrepancy",
+  "project_root": "D:\\PTDLL",
+  "configuration": {
+    "source_default_run_id": "forest_model_srs03v2_20261101_g3_01",
+    "dotenv_default_run_id": null,
+    "direct_module_resolved_default_run_id": "forest_model_srs03v2_20261101_g3_01",
+    "preferred_run_present_in_local_completed_runs": true
+  },
+  "verification": {
+    "command": ".venv\\Scripts\\python.exe -m pytest -q --basetemp=D:\\PTDLL\\.pytest_current_g4_default_20261101 -p no:cacheprovider test_wildfire_assistant.py::test_default_run_prefers_configured_srs03_result_and_falls_back_to_newest test_wildfire_assistant.py::test_runs_get_route_exposes_preferred_default_without_hiding_other_runs",
+    "exit_code": 0,
+    "passed": 2,
+    "failed": 0,
+    "temp_root_on_d": true
+  },
+  "browser_runtime": {
+    "url": "http://127.0.0.1:18081/",
+    "browser": "Codex in-app browser",
+    "selected_run_id": "forest_model_srs03v2_20261031_02",
+    "current_g4_run_present_in_options": true,
+    "page_mode": "offline deterministic fallback; Qwen not running",
+    "runtime_matches_current_source_default": false,
+    "workspace_listener_visible": false,
+    "current_checkout_process_identity_verified": false,
+    "assessment": "Source configuration and focused route tests prefer current G4, but the browser endpoint still displayed the previous default. Do not count live default acceptance until the page is served by a process launched from this checkout."
+  },
+  "external_or_mutating_actions": {
+    "provider_calls": 0,
+    "external_network_requests": 0,
+    "project_data_written": false,
+    "training_runs": 0,
+    "scheduled_collection_installed": false
+  },
+  "limitations": [
+    "This evidence verifies current source resolution and two focused tests, not a live UI default acceptance.",
+    "The local browser endpoint could not be tied to the process started from the current checkout.",
+    "The selected model is retrospective-only and is not approved for operational forecasting.",
+    "A fresh server launch from this checkout printed its listening URL, but workspace PowerShell loopback requests were denied by socket permissions; the process was stopped and live routes remain unverified."
+  ],
+  "checkout_runtime_probe": {
+    "attempted_at_utc": "2026-11-01T09:05:29Z",
+    "process": ".venv\\\\Scripts\\\\python.exe wildfire_assistant.py",
+    "startup_log": "Wildfire assistant listening at http://127.0.0.1:8080 (offline-only; data is read-only)",
+    "routes_attempted": [
+      "/api/health",
+      "/api/runs",
+      "/api/operations"
+    ],
+    "result": "All loopback requests were blocked by the workspace socket permission layer before an HTTP response was received.",
+    "workspace_process_stopped_after_probe": true,
+    "live_route_acceptance": false
+  }
+}

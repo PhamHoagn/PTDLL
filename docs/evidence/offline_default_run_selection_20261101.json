@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "observed_at_utc": "2026-11-01T03:21:30.065842Z",
+  "scope": "offline default model selection and deterministic Q&A/report",
+  "run_selection": {
+    "completed_run_count": 9,
+    "newest_run_id": "forest_cache_rebuild_20261101_03",
+    "preferred_default_run_id": "forest_model_srs03v2_20261031_02",
+    "null_run_id_selected": "forest_model_srs03v2_20261031_02",
+    "preferred_run_present": true,
+    "environment_override_check": {
+      "configured_run_id": "forest_cache_rebuild_20261101_03",
+      "resolved_run_id": "forest_cache_rebuild_20261101_03",
+      "process_environment_only": true,
+      "passed": true
+    }
+  },
+  "qna": {
+    "mode": "offline",
+    "engine": "deterministic_offline",
+    "threshold_from_validation": 0.0025669191800186,
+    "test_average_precision": 0.076453137096236,
+    "mean_daily_alert_fraction_test": 0.28802048623966436,
+    "days_over_5pct": 259,
+    "operational_use_permitted": false,
+    "answer": "Ngưỡng từ validation=0.0025669191800186; policy=selected; AP test 2025=0.076453137096236; tỷ lệ cảnh báo trung bình/ngày trên test=0.28802048623966436 (28.80%); số ngày vượt 5%=259; Recall@5%=0.39254457050243113; được phép dùng vận hành=False. Đây là đánh giá hồi cứu, không phải cảnh báo hiện tại."
+  },
+  "report": {
+    "mode": "offline",
+    "engine": "deterministic_report",
+    "characters": 3999
+  },
+  "worker_dry_run": {
+    "cycle_id": "cycle_20261101T031332Z_ea380ee4",
+    "status": "dry_run",
+    "writes_or_network_requests_performed": false,
+    "auto_train_requested": false,
+    "trainer_invoked": false,
+    "training_ready": false,
+    "blockers": [
+      "settled_label_bundle_root_missing"
+    ]
+  },
+  "verification": {
+    "assistant_test_suite": {
+      "passed": 52,
+      "failed": 0,
+      "temp_root": "D:\\PTDLL\\.pytest_assistant_default_selection_20261101"
+    },
+    "inline_javascript_parse": "passed via node --check",
+    "live_loopback_http": "not verified; sandbox denied socket access",
+    "browser_visual_acceptance": "not verified; computer-use kernel initialization failed twice",
+    "full_test_suite": {
+      "passed": 357,
+      "failed": 0,
+      "duration_seconds": 15.22,
+      "temp_root": "D:\\PTDLL\\.pytest_goal_full_20261101_verified_a"
+    }
+  },
+  "local_model_server_started": false,
+  "provider_calls_performed": false,
+  "training_performed": false,
+  "runtime_state": {
+    "scheduled_task_installed": false,
+    "local_model_server_running": false,
+    "ports_8080_8081_18080_listening": false
+  }
+}

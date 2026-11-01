@@ -12,11 +12,11 @@
     header h1 { margin:0 0 5px; font-size:clamp(23px,3vw,34px); }
     header p { margin:0; max-width:850px; color:#d3e4dd; }
     main { max-width:1100px; margin:24px auto; padding:0 22px 40px; display:grid; grid-template-columns:minmax(280px, .85fr) minmax(0,1.5fr); gap:18px; }
-    section { border:1px solid var(--line); border-radius:14px; background:var(--panel); padding:20px; box-shadow:0 4px 18px #18352a0a; }
+    section { min-width:0; border:1px solid var(--line); border-radius:14px; background:var(--panel); padding:20px; box-shadow:0 4px 18px #18352a0a; }
     h2 { margin:0 0 12px; font-size:20px; }
     label { display:block; margin:13px 0 6px; font-weight:650; }
     select,textarea,button { font:inherit; }
-    select,textarea { width:100%; border:1px solid #b9c7c1; border-radius:9px; background:#fff; padding:10px 11px; color:var(--ink); }
+    select,textarea { width:100%; min-width:0; max-width:100%; border:1px solid #b9c7c1; border-radius:9px; background:#fff; padding:10px 11px; color:var(--ink); }
     textarea { min-height:98px; resize:vertical; }
     button { border:0; border-radius:9px; padding:10px 15px; background:var(--green); color:white; font-weight:700; cursor:pointer; }
     button.secondary { background:#e5eee9; color:#174537; }
@@ -26,16 +26,28 @@
     .status.warn { background:#fff3e2; color:#78410d; }
     .small { font-size:13px; color:var(--muted); }
     .summary { white-space:pre-wrap; overflow-wrap:anywhere; background:#f6f8f5; border:1px solid var(--line); border-radius:9px; padding:12px; min-height:105px; }
+    details { margin-top:10px; }
+    details > summary { cursor:pointer; font-weight:650; color:var(--green); }
+    #answer-provenance-content { margin-top:8px; white-space:pre-wrap; overflow-wrap:anywhere; }
+    #answer-provenance-content ul { margin:4px 0 10px; padding-left:20px; }
     #answer { min-height:240px; max-height:60vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:#f6f8f5; border:1px solid var(--line); border-radius:9px; padding:14px; }
     .evidence { font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
     .notice { border-left:4px solid #cc8738; padding:9px 12px; background:#fff8ec; font-size:14px; }
-    @media (max-width:760px) { main { grid-template-columns:1fr; } header { padding:22px; } }
+    .map-panel { margin-top:18px; border-top:1px solid var(--line); padding-top:14px; }
+    .map-shell { overflow:hidden; border:1px solid var(--line); border-radius:9px; background:#f6f8f5; }
+    #prediction-map { display:block; width:100%; height:auto; min-height:260px; }
+    .map-cell { stroke:#fff; stroke-width:.35; vector-effect:non-scaling-stroke; cursor:pointer; }
+    .map-cell:focus { stroke:#111827; stroke-width:1.8; outline:none; }
+    .map-legend { display:flex; flex-wrap:wrap; gap:8px 16px; margin-top:8px; font-size:13px; }
+    .legend-item { display:inline-flex; align-items:center; gap:6px; }
+    .legend-swatch { width:13px; height:13px; border:1px solid #9ca3af; border-radius:3px; }
+    @media (max-width:760px) { main { grid-template-columns:minmax(0,1fr); } header { padding:22px; } }
   </style>
 </head>
 <body>
   <header>
     <h1>Trợ lý dữ liệu cháy rừng</h1>
-    <p>Hỏi đáp và lập báo cáo từ các run đã hoàn thành. Hệ thống chỉ đọc report/metadata đã chọn; không truy vấn SQL tự do, không điều khiển pipeline.</p>
+    <p>Hỏi đáp và lập báo cáo ngoại tuyến từ các run đã hoàn thành; xem thêm trạng thái thu thập prospective trên máy này. Hệ thống chỉ đọc manifest, không truy vấn SQL tự do, không điều khiển pipeline.</p>
   </header>
   <main>
     <section>
@@ -45,41 +57,336 @@
       <select id="run" aria-label="Chọn run"></select>
       <div id="summary" class="summary">Đang tải danh sách run…</div>
       <p class="small" id="evidence"></p>
+      <details id="run-metadata">
+        <summary>Lineage, thời gian và phạm vi dữ liệu</summary>
+        <pre id="run-metadata-detail" class="summary"></pre>
+      </details>
+      <div class="map-panel">
+        <h2>Trạng thái thu thập và train</h2>
+        <p class="small">Bảng này chỉ đọc manifest cục bộ. Hỏi “Tình trạng thu thập thế nào?” để nhận tóm tắt ngoại tuyến.</p>
+        <div class="actions">
+          <button id="refresh-operations" class="secondary">Làm mới trạng thái</button>
+          <button id="operations-report" class="secondary">Tạo báo cáo pipeline</button>
+        </div>
+        <pre id="operations-status" class="summary" aria-live="polite">Đang tải trạng thái…</pre>
+      </div>
       <div class="notice">Xác suất mô hình là xác suất phát hiện hotspot FIRMS theo nhãn nghiên cứu. Nó không phải phần trăm diện tích cháy hay bằng chứng cháy đã được xác nhận.</div>
-      <p class="small">Khi bật AI, câu hỏi và phần tóm tắt số liệu của run được gửi tới provider đã cấu hình. API key chỉ được đọc ở backend.</p>
+      <p class="small">Trợ lý luôn chạy ngoại tuyến. Mặc định câu trả lời và báo cáo được tạo xác định từ report đã lưu. Khi bật llama.cpp cục bộ, cả hỏi đáp lẫn báo cáo có thể được sinh trên máy này; nếu model chưa sẵn sàng, hệ thống dùng kết quả xác định dự phòng. Không gửi dữ liệu tới dịch vụ bên ngoài.</p>
+      <div id="prediction-panel" class="map-panel" hidden>
+        <h2>Bản đồ xác suất giữ lại kiểm thử</h2>
+        <div class="notice">Đây là kết quả hồi cứu của ngày cuối trong tập test, không phải forecast hiện tại hay cảnh báo vận hành. Màu cam bắt đầu tại ngưỡng chọn trên validation.</div>
+        <p id="map-status" class="small" aria-live="polite">Đang tải bản đồ…</p>
+        <div class="map-shell"><svg id="prediction-map" viewBox="0 0 800 600" role="img" aria-label="Bản đồ ô lưới và xác suất phát hiện hotspot hồi cứu"></svg></div>
+        <div class="map-legend" aria-label="Chú giải bản đồ">
+          <span class="legend-item"><i class="legend-swatch" style="background:#eff6ff"></i>0%</span>
+          <span class="legend-item"><i class="legend-swatch" style="background:#f97316"></i>Ngưỡng validation</span>
+          <span class="legend-item"><i class="legend-swatch" style="background:#b91c1c"></i>10% trở lên</span>
+        </div>
+        <p id="map-cell-detail" class="small" aria-live="polite">Chọn một ô để xem xác suất và grid ID.</p>
+      </div>
     </section>
     <section>
       <h2>Hỏi đáp hoặc tạo báo cáo</h2>
       <label for="question">Câu hỏi</label>
-      <textarea id="question" maxlength="2000" placeholder="Ví dụ: Dữ liệu này còn những hạn chế nào? Brier và Average Precision của run mô hình là bao nhiêu?"></textarea>
+      <textarea id="question" maxlength="2000" placeholder="Ví dụ: Dữ liệu này còn những hạn chế nào? Brier của run mô hình là bao nhiêu? Tình trạng thu thập và readiness train thế nào?"></textarea>
+      <p class="small">Chọn một câu hỏi gợi ý để điền nhanh, sau đó có thể chỉnh sửa trước khi gửi.</p>
+      <div class="actions" id="question-starters" aria-label="Câu hỏi gợi ý">
+        <button type="button" class="secondary" data-question="Đánh giá mô hình và chỉ số test thế nào?">Chỉ số mô hình</button>
+        <button type="button" class="secondary" data-question="So sánh kết quả với baseline ra sao?">So sánh baseline</button>
+        <button type="button" class="secondary" data-question="Run này còn giới hạn và bằng chứng gì?">Giới hạn và bằng chứng</button>
+        <button type="button" class="secondary" data-question="Run này đã đủ điều kiện as-of để vận hành chưa?">Điều kiện vận hành</button>
+        <button type="button" class="secondary" data-question="Tình trạng thu thập và readiness train thế nào?">Trạng thái pipeline</button>
+      </div>
       <div class="actions">
         <button id="ask">Gửi câu hỏi</button>
         <button id="report" class="secondary">Tạo báo cáo</button>
+        <button id="download-report" class="secondary" disabled>Tải báo cáo (.md)</button>
       </div>
       <p class="small" id="request-status" aria-live="polite"></p>
       <h2 style="margin-top:20px">Kết quả</h2>
       <div id="answer" aria-live="polite">Chọn run, nhập câu hỏi hoặc bấm “Tạo báo cáo”.</div>
+      <details id="answer-provenance" hidden>
+        <summary>Nguồn và giới hạn của kết quả</summary>
+        <div id="answer-provenance-content" class="evidence"></div>
+      </details>
     </section>
   </main>
   <script>
     const runSelect = document.querySelector('#run');
     const summary = document.querySelector('#summary');
     const evidence = document.querySelector('#evidence');
+    const metadataDetail = document.querySelector('#run-metadata-detail');
     const mode = document.querySelector('#mode');
     const answer = document.querySelector('#answer');
+    const answerProvenance = document.querySelector('#answer-provenance');
+    const answerProvenanceContent = document.querySelector('#answer-provenance-content');
     const status = document.querySelector('#request-status');
+    const downloadReportButton = document.querySelector('#download-report');
+    const questionInput = document.querySelector('#question');
+    const predictionPanel = document.querySelector('#prediction-panel');
+    const mapStatus = document.querySelector('#map-status');
+    const predictionMap = document.querySelector('#prediction-map');
+    const mapCellDetail = document.querySelector('#map-cell-detail');
+    const operationsStatus = document.querySelector('#operations-status');
+    const engineLabels = new Map([
+      ['llama_cpp_local', 'AI llama.cpp cục bộ'],
+      ['deterministic_operational_status', 'trạng thái pipeline ngoại tuyến'],
+      ['deterministic_offline', 'ngoại tuyến xác định'],
+      ['deterministic_fallback', 'ngoại tuyến dự phòng'],
+      ['deterministic_report', 'báo cáo xác định'],
+      ['llama_cpp_local_report', 'báo cáo AI ngoại tuyến llama.cpp'],
+      ['deterministic_report_fallback', 'báo cáo xác định dự phòng'],
+    ]);
+    const modeLabels = new Map([
+      ['offline', 'Ngoại tuyến'],
+      ['offline_read_only', 'Ngoại tuyến, chỉ đọc'],
+    ]);
     let runs = [];
+    let mapRequestSequence = 0;
+    let operationsStatusRequestSequence = 0;
+    let answerRequestInFlight = false;
+    let reportExport = null;
+
+    function resetReportExport() {
+      reportExport = null;
+      downloadReportButton.disabled = true;
+    }
+
+    function setAnswerBusy(busy) {
+      document.querySelector('#ask').disabled = busy;
+      document.querySelector('#report').disabled = busy || runs.length === 0;
+      document.querySelector('#operations-report').disabled = busy;
+      runSelect.disabled = busy || runs.length === 0;
+      questionInput.disabled = busy;
+      document.querySelectorAll('#question-starters [data-question]').forEach(button => {
+        button.disabled = busy;
+      });
+    }
+
+    function markdownCodeSpan(value) {
+      const clean = value.trim().replace(/[\r\n]+/g, ' ');
+      let fence = '`';
+      while (clean.includes(fence)) fence += '`';
+      return `${fence}${clean}${fence}`;
+    }
+
+    function reportWithProvenance(text, result) {
+      const sections = [text];
+      const generation = [];
+      if (typeof result.run_id === 'string' && result.run_id.trim()) {
+        generation.push(`- Run ID: ${markdownCodeSpan(result.run_id)}`);
+      }
+      if (typeof result.mode === 'string' && result.mode.trim()) {
+        generation.push(`- Chế độ: ${modeLabels.get(result.mode) || markdownCodeSpan(result.mode)}`);
+      }
+      if (typeof result.engine === 'string' && result.engine.trim()) {
+        generation.push(`- Bộ máy: ${engineLabels.get(result.engine) || markdownCodeSpan(result.engine)}`);
+      }
+      if (typeof result.generated_at_utc === 'string' && result.generated_at_utc.trim()) {
+        generation.push(`- Thời điểm tạo snapshot trạng thái (UTC): ${markdownCodeSpan(result.generated_at_utc)}`);
+      }
+      if (generation.length) sections.push(`## Thông tin tạo báo cáo\n${generation.join('\n')}`);
+      const appendList = (heading, values) => {
+        if (!Array.isArray(values)) return;
+        const items = values
+          .filter(value => typeof value === 'string' && value.trim())
+          .slice(0, 30)
+          .map(value => `- ${markdownCodeSpan(value)}`);
+        if (items.length) sections.push(`## ${heading}\n${items.join('\n')}`);
+      };
+      appendList('Nguồn', result.evidence);
+      appendList('Giới hạn', result.limitations);
+      appendList('Trở ngại hiện tại', result.blockers || result.training?.blockers);
+      if (typeof result.integrity_scope === 'string' && result.integrity_scope.trim()) {
+        sections.push(`## Phạm vi kiểm tra\n${markdownCodeSpan(result.integrity_scope)}`);
+      }
+      return sections.filter(section => typeof section === 'string' && section.trim()).join('\n\n');
+    }
+
+    function renderAnswerProvenance(result) {
+      answerProvenanceContent.replaceChildren();
+      const groups = [
+        ['Nguồn', result.evidence],
+        ['Giới hạn', result.limitations],
+        ['Trở ngại hiện tại', result.blockers || result.training?.blockers],
+      ];
+      for (const [label, values] of groups) {
+        if (!Array.isArray(values)) continue;
+        const items = values.filter(value => typeof value === 'string' && value.trim());
+        if (!items.length) continue;
+        const heading = document.createElement('strong');
+        heading.textContent = label;
+        const list = document.createElement('ul');
+        for (const value of items.slice(0, 30)) {
+          const item = document.createElement('li');
+          item.textContent = value;
+          list.append(item);
+        }
+        answerProvenanceContent.append(heading, list);
+      }
+      if (typeof result.integrity_scope === 'string' && result.integrity_scope.trim()) {
+        const scope = document.createElement('p');
+        scope.textContent = `Phạm vi kiểm tra: ${result.integrity_scope}`;
+        answerProvenanceContent.append(scope);
+      }
+      answerProvenance.hidden = answerProvenanceContent.childElementCount === 0;
+      answerProvenance.open = false;
+    }
+
+    function clearAnswerProvenance() {
+      answerProvenanceContent.replaceChildren();
+      answerProvenance.hidden = true;
+      answerProvenance.open = false;
+    }
+
+    function downloadReport() {
+      if (!reportExport) return;
+      const safeRunId = reportExport.runId.replace(/[^A-Za-z0-9._-]/g, '_');
+      const blob = new Blob([reportExport.text], { type:'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'wildfire-report-' + safeRunId + '.md';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
 
     function showRun() {
       const item = runs.find(entry => entry.run_id === runSelect.value);
       if (!item) return;
       const quality = item.quality || {};
       const metric = item.evaluation || {};
+      const integrity = item.artifact_integrity_verified
+        ? 'Report/evaluation/model SHA: đã khớp refresh state'
+        : 'Report/evaluation: khớp file evaluation; chưa có refresh integrity record';
       const text = item.kind === 'forest_gold'
-        ? `Gold ${item.run_id}\n${quality.actual_grid_day_rows ?? '—'} ô-ngày · ${quality.positive_rows ?? '—'} dương · ${quality.weak_negative_rows ?? '—'} âm weak proxy\nCoverage FIRMS: ${quality.target_source_api_coverage_fraction ?? '—'} · as-of eligible: ${quality.operational_asof_eligible_rows ?? '—'}\nKhoảng: ${JSON.stringify(item.period ?? {})}`
-        : `Model ${item.run_id}\nGold: ${item.gold_run_id ?? '—'} · chọn trên validation: ${item.algorithm?.selected_by_validation_brier ?? '—'}\nTest Brier: ${metric.brier ?? '—'} · AP: ${metric.average_precision ?? '—'} · Precision/Recall: ${metric.precision ?? '—'} / ${metric.recall ?? '—'}\nKhoảng: ${JSON.stringify(item.period ?? {})}`;
+        ? `Gold ${item.run_id}\n${quality.actual_grid_day_rows ?? '—'} ô-ngày · ${quality.positive_rows ?? '—'} dương · ${quality.weak_negative_rows ?? '—'} âm weak proxy · ${quality.unknown_label_rows ?? '—'} unknown\nCoverage FIRMS: ${quality.target_source_api_coverage_fraction ?? '—'} · weather: ${quality.weather_feature_completeness ?? '—'} · terrain: ${quality.terrain_grid_coverage ?? '—'}\nHàng đủ điều kiện as-of vận hành: ${quality.operational_asof_eligible_rows ?? '—'}`
+        : `Model ${item.run_id}\nGold: ${item.gold_run_id ?? '—'} · chọn theo validation AP: ${item.algorithm?.selected_by_validation_average_precision ?? item.algorithm?.selected_by_validation_brier ?? '—'}\nTest Brier: ${metric.brier ?? '—'} · AP: ${metric.average_precision ?? '—'} · Recall@5%: ${metric.recall_at_5pct?.recall ?? '—'}\nThreshold validation: ${metric.threshold_from_validation ?? '—'} · policy: ${item.threshold_policy?.validation_policy_result?.status ?? 'không có trong report'}\nMean daily alerts test: ${metric.daily_alert_budget?.mean_daily_alert_fraction ?? '—'}\n${integrity}`;
+      const retrieval = item.source_retrieval_range_utc || {};
       summary.textContent = text;
+      metadataDetail.textContent = `Run tạo UTC: ${item.created_at_utc ?? '—'}\nSource manifest ghi nhận UTC: ${item.source_manifest_recorded_at_utc ?? '—'}\nRetrieval nguồn trong manifest UTC: ${retrieval.earliest ?? '—'} → ${retrieval.latest ?? '—'}\nKhoảng dữ liệu: ${JSON.stringify(item.period ?? {})}`;
       evidence.textContent = `Bằng chứng: ${(item.evidence || []).join(', ')}`;
+      if (item.kind === 'forest_model') {
+        predictionPanel.hidden = false;
+        void loadPredictionMap(item);
+      } else {
+        mapRequestSequence += 1;
+        predictionPanel.hidden = true;
+        predictionMap.replaceChildren();
+      }
+    }
+
+    function polygonPaths(geometry) {
+      if (geometry.type === 'Polygon') return [geometry.coordinates];
+      if (geometry.type === 'MultiPolygon') return geometry.coordinates;
+      return [];
+    }
+
+    function collectPositions(coordinates, output) {
+      if (!Array.isArray(coordinates)) return;
+      if (coordinates.length >= 2 && typeof coordinates[0] === 'number' && typeof coordinates[1] === 'number') {
+        output.push(coordinates);
+        return;
+      }
+      coordinates.forEach(child => collectPositions(child, output));
+    }
+
+    function mapFill(probability, threshold) {
+      const blue = [239, 246, 255];
+      const orange = [249, 115, 22];
+      const red = [185, 28, 28];
+      const upper = Math.max(threshold + 0.000001, 0.10);
+      const ratio = probability <= threshold
+        ? Math.max(0, probability / Math.max(threshold, 0.000001))
+        : 1 + Math.min(1, (probability - threshold) / (upper - threshold));
+      const start = ratio <= 1 ? blue : orange;
+      const end = ratio <= 1 ? orange : red;
+      const part = ratio <= 1 ? ratio : ratio - 1;
+      const rgb = start.map((channel, index) => Math.round(channel + (end[index] - channel) * part));
+      return `rgb(${rgb.join(',')})`;
+    }
+
+    function renderPredictionMap(payload, item) {
+      const features = payload.geojson?.features || [];
+      const allPositions = [];
+      features.forEach(feature => collectPositions(feature.geometry.coordinates, allPositions));
+      if (!allPositions.length) throw new Error('Bản đồ không có tọa độ hợp lệ.');
+      let minLatitude = 90, maxLatitude = -90, minLongitude = 180, maxLongitude = -180;
+      for (const point of allPositions) {
+        minLatitude = Math.min(minLatitude, point[1]);
+        maxLatitude = Math.max(maxLatitude, point[1]);
+        minLongitude = Math.min(minLongitude, point[0]);
+        maxLongitude = Math.max(maxLongitude, point[0]);
+      }
+      const middleLatitude = (minLatitude + maxLatitude) / 2;
+      const longitudeScale = Math.cos(middleLatitude * Math.PI / 180);
+      const minX = minLongitude * longitudeScale, maxX = maxLongitude * longitudeScale;
+      const minY = minLatitude, maxY = maxLatitude;
+      const padding = 22, width = 800, height = 600;
+      const xRange = Math.max(maxX - minX, 0.000001);
+      const yRange = Math.max(maxY - minY, 0.000001);
+      const project = point => [
+        padding + ((point[0] * longitudeScale - minX) / xRange) * (width - 2 * padding),
+        padding + ((maxY - point[1]) / yRange) * (height - 2 * padding),
+      ];
+      const svgNamespace = 'http://www.w3.org/2000/svg';
+      predictionMap.replaceChildren();
+      for (const feature of features) {
+        let pathData = '';
+        for (const polygon of polygonPaths(feature.geometry)) {
+          for (const ring of polygon) {
+            const points = ring.map(project);
+            if (!points.length) continue;
+            pathData += `M${points[0][0].toFixed(2)},${points[0][1].toFixed(2)}`;
+            for (const point of points.slice(1)) pathData += `L${point[0].toFixed(2)},${point[1].toFixed(2)}`;
+            pathData += 'Z';
+          }
+        }
+        const properties = feature.properties;
+        const path = document.createElementNS(svgNamespace, 'path');
+        path.setAttribute('class', 'map-cell');
+        path.setAttribute('d', pathData);
+        path.setAttribute('fill', mapFill(properties.probability, payload.threshold_value ?? 0.025));
+        path.setAttribute('tabindex', '0');
+        path.setAttribute('role', 'button');
+        path.setAttribute('aria-label', `${properties.grid_id}: ${(properties.probability * 100).toFixed(4)} phần trăm`);
+        const title = document.createElementNS(svgNamespace, 'title');
+        title.textContent = `${properties.grid_id} · ${(properties.probability * 100).toFixed(4)}%`;
+        path.append(title);
+        const selectCell = () => {
+          const thresholdText = payload.threshold_value === null
+            ? 'không có trong report' : `${(payload.threshold_value * 100).toFixed(3)}%`;
+          mapCellDetail.textContent = `Ô ${properties.grid_id} · xác suất ${(properties.probability * 100).toFixed(4)}% · ngưỡng validation ${thresholdText} · forest fraction ${properties.forest_fraction ?? 'không có'}.`;
+        };
+        path.addEventListener('click', selectCell);
+        path.addEventListener('keydown', event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectCell(); }
+        });
+        predictionMap.append(path);
+      }
+      mapStatus.textContent = `${payload.feature_count.toLocaleString('vi-VN')} ô · issue ${payload.issue_time_utc} UTC · cửa sổ [${payload.target_start_utc}, ${payload.target_end_utc}) · model ${item.run_id} · ${payload.artifact_integrity_verified ? 'đã xác minh refresh integrity' : 'chưa có refresh integrity record'}.`;
+      if (payload.threshold_value !== null) {
+        document.querySelector('.map-legend .legend-item:nth-child(2)').lastChild.textContent =
+          `Ngưỡng validation ${(payload.threshold_value * 100).toFixed(3)}%`;
+      }
+      mapCellDetail.textContent = payload.threshold_semantics;
+    }
+
+    async function loadPredictionMap(item) {
+      const sequence = ++mapRequestSequence;
+      predictionMap.replaceChildren();
+      mapStatus.textContent = 'Đang kiểm tra và tải GeoJSON hồi cứu…';
+      mapCellDetail.textContent = 'Chọn một ô để xem xác suất và grid ID.';
+      try {
+        const response = await fetch(`/api/predictions?run_id=${encodeURIComponent(item.run_id)}`);
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+        if (sequence !== mapRequestSequence) return;
+        renderPredictionMap(payload, item);
+      } catch (error) {
+        if (sequence !== mapRequestSequence) return;
+        mapStatus.textContent = `Không thể hiển thị bản đồ: ${error.message}`;
+      }
     }
 
     async function request(path, payload) {
@@ -89,33 +396,152 @@
       return result;
     }
 
+    async function loadOperationalStatus() {
+      const requestSequence = ++operationsStatusRequestSequence;
+      operationsStatus.textContent = 'Đang đọc manifest cục bộ…';
+      try {
+        const response = await fetch('/api/operations', { cache:'no-store' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        if (requestSequence !== operationsStatusRequestSequence) return;
+        const sources = result.source_archives || {};
+        const candidates = result.candidates || {};
+        const outcomes = result.outcome_snapshots || {};
+        const evidence = result.observation_evidence || {};
+        const poll = result.availability_poll || {};
+        const artifactIntegrity = result.artifact_integrity || {};
+        const cycleScan = result.cycle_scan || {};
+        const latest = result.latest_cycle;
+        const trainingPlan = latest?.training_plan || {};
+        const training = result.training || {};
+        const bundle = training.label_bundle_discovery || {};
+        const planReadiness = !trainingPlan.status || trainingPlan.status === 'not_recorded'
+          ? 'chưa có audit'
+          : trainingPlan.status === 'blocked'
+            ? 'bị chặn'
+          : trainingPlan.status === 'not_evaluated'
+            ? 'chưa đánh giá'
+          : trainingPlan.status === 'training_failed'
+            ? 'huấn luyện lỗi'
+          : trainingPlan.status === 'review_required'
+            ? 'cần review'
+          : trainingPlan.status === 'already_trained'
+            ? 'đã huấn luyện'
+          : trainingPlan.status === 'complete'
+            ? 'hoàn tất'
+            : trainingPlan.status === 'unavailable'
+              ? 'không đọc được'
+              : trainingPlan.status === 'contract_violation'
+                ? 'vi phạm hợp đồng'
+                : trainingPlan.planner_training_ready ? 'đạt' : 'chưa đạt';
+        const hasCycleAudit = Boolean(latest);
+        const recordedReadiness = !hasCycleAudit
+          ? 'chưa có cycle preflight để ghi nhận'
+          : trainingPlan.status === 'not_recorded'
+            ? 'chưa có preflight audit trong cycle'
+            : planReadiness;
+        const autoTrainRequested = hasCycleAudit
+          ? training.auto_train_requested ? 'có' : 'không'
+          : 'chưa có cycle audit để ghi nhận';
+        const trainerInvocation = hasCycleAudit
+          ? training.trainer_invoked ? 'có' : 'không trong cycle audit'
+          : 'chưa có cycle audit để ghi nhận';
+        const blockers = result.training?.blockers || [];
+        const lines = [
+          `Nguồn: hiển thị ${sources.shown ?? 0}/quét ${sources.scanned ?? 0} · ${JSON.stringify(sources.status_counts || {})}`,
+          `Candidate: hiển thị ${candidates.shown ?? 0}/quét ${candidates.scanned ?? 0} · ${JSON.stringify(candidates.status_counts || {})}`,
+          `Outcome: hiển thị ${outcomes.shown ?? 0}/quét ${outcomes.scanned ?? 0} · ${JSON.stringify(outcomes.status_counts || {})}`,
+          `Evidence: hiển thị ${evidence.shown ?? 0}/quét ${evidence.scanned ?? 0} · ${JSON.stringify(evidence.status_counts || {})} · positive-only, không gán nhãn âm`,
+          `SHA-256 artifact: ${artifactIntegrity.status || 'chưa kiểm tra'} · verified ${artifactIntegrity.files_verified ?? 0} · mismatch ${artifactIntegrity.files_mismatched ?? 0} · invalid ${artifactIntegrity.files_invalid ?? 0} · unavailable ${artifactIntegrity.files_unavailable ?? 0} · bỏ qua do kích thước ${artifactIntegrity.files_skipped_size ?? 0} · budget ${artifactIntegrity.files_skipped_budget ?? 0} · giới hạn manifest ${artifactIntegrity.files_skipped_manifest_limit ?? 0} · đã đọc ${artifactIntegrity.bytes_hashed ?? 0}/${artifactIntegrity.request_byte_budget ?? 0} bytes.`,
+          `Evidence scan giới hạn: ${evidence.parent_limit ?? 0} archive parents, ${evidence.scan_limit ?? 0} snapshot, ${evidence.directory_entry_limit ?? 0} directory entries, ${evidence.manifest_byte_limit ?? 0} bytes/manifest · invalid ${evidence.invalid_manifests ?? 0} · unpublished partial ${evidence.partial_unpublished_directories ?? 0} · capped ${Boolean(evidence.scan_limit_reached)}.`,
+          `Các scan còn lại cũng bị giới hạn 5.000 directory entries, 512 KiB/manifest: source ${sources.directory_entries_scanned ?? 0}/${sources.directory_entry_limit ?? 0} entries, ${sources.oversized_manifests ?? 0} oversized, capped ${Boolean(sources.scan_limit_reached)}; candidate ${candidates.directory_entries_scanned ?? 0}/${candidates.directory_entry_limit ?? 0}, ${candidates.oversized_manifests ?? 0} oversized, capped ${Boolean(candidates.scan_limit_reached)}; outcome ${outcomes.directory_entries_scanned ?? 0}/${outcomes.directory_entry_limit ?? 0}, ${outcomes.snapshot_directories_scanned ?? 0}/${outcomes.snapshot_limit ?? 0} snapshots, capped ${Boolean(outcomes.scan_limit_reached)}; cycle ${cycleScan.directory_entries_scanned ?? 0}/${cycleScan.directory_entry_limit ?? 0}, ${cycleScan.oversized_manifests ?? 0} oversized, capped ${Boolean(cycleScan.scan_limit_reached)}.`,
+          `Status source/candidate/outcome cần identity/schema; artifact đầy đủ hiển thị được rehash SHA-256 tối đa ${artifactIntegrity.max_file_bytes ?? 0} bytes/file và ${artifactIntegrity.request_byte_budget ?? 0} bytes/lượt. Mismatch chuyển item sang unverified; file lớn/vượt budget được ghi riêng.`,
+          `FIRMS SP poll kế tiếp: ${poll.next_attempt_at_utc || 'chưa có lịch poll'}`,
+          `Cycle gần nhất: ${latest ? `${latest.cycle_id} · ${latest.status}` : 'chưa có audit'}`,
+          `Preflight cycle gần nhất: ${trainingPlan.status || 'chưa ghi'} · readiness ${planReadiness} · counts ${JSON.stringify(trainingPlan.counts || {})}`,
+          ...(Array.isArray(trainingPlan.blockers) && trainingPlan.blockers.length
+            ? [`Blockers preflight: ${trainingPlan.blockers.join(' · ')}`] : []),
+          `Settled-label bundle: ${bundle.status || 'unavailable'} · count ${bundle.bundle_count ?? 0} · ${bundle.blocker || 'không có blocker discovery'}`,
+          `Trainer prospective: ${training.status || 'not_recorded'} · readiness ${recordedReadiness} tại preflight cycle ${training.preflight_cycle_id || 'chưa có cycle'} (${training.preflight_recorded_at_utc || 'không có thời điểm'}) · auto-train được yêu cầu ${autoTrainRequested} · trainer invocation ${trainerInvocation}. Bundle discovery ở trên là trạng thái hiện tại; auto-fit chỉ chạy trong cycle có --execute --auto-train và mọi gate hợp lệ.`,
+          '',
+          'Blockers:',
+          ...blockers.map(item => `• ${item}`),
+          '',
+          `Phạm vi kiểm tra: ${result.integrity_scope || 'manifest summary'}`
+        ];
+        operationsStatus.textContent = lines.join('\n');
+      } catch (error) {
+        if (requestSequence !== operationsStatusRequestSequence) return;
+        operationsStatus.textContent = `Không đọc được trạng thái: ${error.message}`;
+      }
+    }
+
+    async function submitOperationalReport() {
+      if (answerRequestInFlight) return;
+      answerRequestInFlight = true;
+      resetReportExport();
+      setAnswerBusy(true);
+      status.textContent = 'Đang tạo báo cáo pipeline ngoại tuyến…';
+      answer.textContent = 'Đang tạo báo cáo pipeline…';
+      clearAnswerProvenance();
+      try {
+        const response = await fetch('/api/operations', { cache:'no-store' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        answer.textContent = result.report;
+        renderAnswerProvenance(result);
+        reportExport = { text:reportWithProvenance(result.report, result), runId:'operations' };
+        downloadReportButton.disabled = false;
+        status.textContent = 'Hoàn tất · báo cáo pipeline ngoại tuyến';
+        void loadOperationalStatus();
+      } catch (error) {
+        answer.textContent = 'Không thể tạo báo cáo pipeline.';
+        status.textContent = `Không hoàn tất: ${error.message}`;
+      } finally {
+        answerRequestInFlight = false;
+        setAnswerBusy(false);
+      }
+    }
+
     async function init() {
+      void loadOperationalStatus();
       try {
         const [healthResponse, runsResponse] = await Promise.all([fetch('/api/health'), fetch('/api/runs')]);
         const health = await healthResponse.json();
         const data = await runsResponse.json();
         runs = data.runs || [];
-        mode.textContent = health.provider_configured
-          ? 'AI provider đã cấu hình · câu hỏi và tóm tắt run sẽ được gửi tới provider.'
-          : 'Chế độ ngoại tuyến · báo cáo và câu trả lời dựa trên metadata, chưa gọi mô hình AI.';
-        mode.classList.toggle('warn', !health.provider_configured);
+        const defaultRunId = data.default_run_id;
+        mode.textContent = health.mode !== 'offline'
+          ? 'Dịch vụ trả về chế độ không được hỗ trợ.'
+          : health.local_model_status === 'listening'
+            ? 'Chế độ ngoại tuyến · llama.cpp đang nghe trên loopback; câu hỏi chỉ gửi tới 127.0.0.1. Nếu model không sẵn sàng, hệ thống dùng fallback xác định.'
+          : health.local_model_status === 'unavailable'
+            ? 'Chế độ ngoại tuyến · Qwen chưa chạy; fallback xác định vẫn hoạt động. Chỉ bật model sau khi kiểm tra RAM trên máy này; xem README để biết cách chạy.'
+          : 'Chế độ ngoại tuyến · Q&A/report xác định từ dữ liệu và report đã lưu; chưa bật model local.';
+        mode.classList.toggle(
+          'warn', health.mode !== 'offline'
+        );
         if (!runs.length) {
           summary.textContent = 'Chưa có run hoàn thành. Hãy chạy Gold hoặc model trước.';
           runSelect.disabled = true;
-          document.querySelector('#ask').disabled = true;
           document.querySelector('#report').disabled = true;
-          return;
+        } else {
+          for (const item of runs) {
+            const option = document.createElement('option');
+            option.value = item.run_id;
+            option.textContent = `${item.kind === 'forest_gold' ? 'Gold' : 'Model'} · ${item.run_id}`;
+            runSelect.append(option);
+          }
+          if (runs.some(item => item.run_id === defaultRunId)) {
+            runSelect.value = defaultRunId;
+          }
+          showRun();
         }
-        for (const item of runs) {
-          const option = document.createElement('option');
-          option.value = item.run_id;
-          option.textContent = `${item.kind === 'forest_gold' ? 'Gold' : 'Model'} · ${item.run_id}`;
-          runSelect.append(option);
-        }
-        showRun();
+        setAnswerBusy(answerRequestInFlight);
       } catch (_) {
         mode.textContent = 'Không kết nối được dịch vụ. Hãy khởi động lại wildfire_assistant.py.';
         mode.classList.add('warn');
+        setAnswerBusy(answerRequestInFlight);
       }
     }
 
@@ -125,23 +551,51 @@
         status.textContent = 'Nhập câu hỏi trước.';
         return;
       }
-      const buttons = [document.querySelector('#ask'), document.querySelector('#report')];
-      buttons.forEach(button => button.disabled = true);
+      if (answerRequestInFlight) return;
+      answerRequestInFlight = true;
+      const selectedRunId = runSelect.value || null;
+      resetReportExport();
+      setAnswerBusy(true);
       status.textContent = 'Đang xử lý…';
+      answer.textContent = 'Đang xử lý…';
+      clearAnswerProvenance();
       try {
-        const result = await request(path, { run_id:runSelect.value, question });
+        const result = await request(path, { run_id:selectedRunId, question });
         answer.textContent = result.answer;
-        status.textContent = `Hoàn tất · chế độ ${result.mode} · run ${result.run_id}`;
+        renderAnswerProvenance(result);
+        if (path === '/api/report') {
+          reportExport = { text:reportWithProvenance(result.answer, result), runId:result.run_id };
+          downloadReportButton.disabled = false;
+        }
+        status.textContent = `Hoàn tất · ${engineLabels.get(result.engine) || result.engine} · run ${result.run_id}`;
       } catch (error) {
+        answer.textContent = 'Không thể hoàn tất yêu cầu.';
         status.textContent = `Không hoàn tất: ${error.message}`;
       } finally {
-        buttons.forEach(button => button.disabled = false);
+        answerRequestInFlight = false;
+        setAnswerBusy(false);
       }
     }
 
-    runSelect.addEventListener('change', showRun);
+    runSelect.addEventListener('change', () => {
+      resetReportExport();
+      clearAnswerProvenance();
+      answer.textContent = 'Đã đổi run. Hãy gửi câu hỏi hoặc tạo báo cáo cho run đang chọn.';
+      status.textContent = '';
+      showRun();
+    });
+    document.querySelectorAll('#question-starters [data-question]').forEach(button => {
+      button.addEventListener('click', () => {
+        questionInput.value = button.dataset.question || '';
+        questionInput.focus();
+        status.textContent = 'Đã điền câu hỏi gợi ý. Bạn có thể chỉnh sửa rồi bấm “Gửi câu hỏi”.';
+      });
+    });
     document.querySelector('#ask').addEventListener('click', () => submit('/api/ask'));
     document.querySelector('#report').addEventListener('click', () => submit('/api/report'));
+    document.querySelector('#refresh-operations').addEventListener('click', loadOperationalStatus);
+    document.querySelector('#operations-report').addEventListener('click', submitOperationalReport);
+    downloadReportButton.addEventListener('click', downloadReport);
     init();
   </script>
 </body>
