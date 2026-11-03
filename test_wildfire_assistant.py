@@ -1559,6 +1559,10 @@ def test_web_operations_panel_exposes_evidence_scan_status():
     assert "directory_entries_scanned" in page
     assert "512 KiB/manifest" in page
     assert "positive-only, không gán nhãn âm" in page
+    assert "Catalog capture identity index:" in page
+    assert "manual_reconciliation_required_archive_ids" in page
+    assert "manual_reconciliation_items" in page
+    assert "missing_core_fields" in page
     assert "const artifactIntegrity = result.artifact_integrity || {};" in page
     assert "SHA-256 artifact:" in page
     assert "files_invalid ?? 0" in page
@@ -1602,3 +1606,63 @@ def test_operations_get_route_returns_evidence_and_limitations(monkeypatch):
     assert payload["evidence"] == provenance["evidence"]
     assert payload["limitations"] == provenance["limitations"]
     assert payload["report"] == "Báo cáo offline"
+
+
+def test_operational_status_surfaces_catalog_migration_blocker(tmp_path, monkeypatch):
+    data_root = tmp_path / "data"
+    operational_root = data_root / "wildfire_refresh"
+    monkeypatch.setattr(assistant, "ROOT", tmp_path)
+    monkeypatch.setattr(assistant, "DATA_ROOT", data_root)
+    monkeypatch.setattr(assistant, "OPERATIONAL_SOURCE_ROOT", operational_root / "sources")
+    monkeypatch.setattr(assistant, "OPERATIONAL_CANDIDATE_ROOT", operational_root / "candidates")
+    monkeypatch.setattr(assistant, "OPERATIONAL_OUTCOME_ROOT", operational_root / "outcomes")
+    monkeypatch.setattr(assistant, "OPERATIONAL_CYCLE_ROOT", operational_root / "cycles")
+    monkeypatch.setattr(
+        assistant, "OPERATIONAL_EVIDENCE_ROOT", operational_root / "operational_observation_evidence"
+    )
+    monkeypatch.setattr(
+        assistant, "OPERATIONAL_VIIRS_ROOT", operational_root / "operational_viirs_swaths"
+    )
+    monkeypatch.setattr(
+        assistant, "AVAILABILITY_CHECK_ROOT", operational_root / "outcomes" / "_availability_checks"
+    )
+    archive_id = "vintage_incomplete_identity"
+    source_manifest_dir = assistant.OPERATIONAL_SOURCE_ROOT / archive_id
+    source_manifest_dir.mkdir(parents=True)
+    (source_manifest_dir / "manifest.json").write_text(json.dumps({
+        "schema_version": 1,
+        "archive_id": archive_id,
+        "status": "failed",
+        "error": "RuntimeError:offline_fixture",
+    }), encoding="utf-8")
+    monkeypatch.setattr(assistant, "read_capture_identity_index_status", lambda *, root: {
+        "status": "migration_required", "source_count": 1, "indexed_count": None,
+    })
+
+    status = assistant.operational_status()
+    answer = assistant.training_blocker_answer(status)
+
+    assert status["external_requests_performed"] is False
+    assert status["training"]["catalog_capture_identity_index"]["status"] == "migration_required"
+    assert any(
+        "capture identity index cần migration" in blocker
+        for blocker in status["training"]["source_readiness_blockers"]
+    )
+    assert status["source_archives"]["capture_identity_review"][
+        "manual_reconciliation_required_archive_ids"
+    ] == [archive_id]
+    missing_core_fields = status["source_archives"]["capture_identity_review"][
+        "manual_reconciliation_items"
+    ][0]["missing_core_fields"]
+    assert "gold_manifest_sha256" in missing_core_fields
+    assert "grid_path" in missing_core_fields
+    assert "capture identity cần đối soát" in answer.casefold()
+    assert archive_id in answer
+    assert "gold_manifest_sha256" in answer
+    assert "grid_path" in answer
+    assert f"{archive_id}.." not in answer
+    assert "capture identity index cần migration" in answer
+    report = assistant.operational_status_answer(status)
+    assert archive_id in report
+    assert "gold_manifest_sha256" in report
+    assert "grid_path" in report

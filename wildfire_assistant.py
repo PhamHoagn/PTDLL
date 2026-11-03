@@ -26,6 +26,12 @@ from wildfire_prospective_contracts import (
     FEATURE_CONTRACT_SHA256,
     LABEL_CONTRACT_ID,
     LABEL_CONTRACT_SHA256,
+    PREDICTOR_COLUMNS,
+)
+from wildfire_operational_catalog import (
+    inspect_source_capture_identity,
+    read_capture_identity_index_status,
+    read_source_capture_identity_review,
 )
 
 
@@ -40,6 +46,11 @@ OPERATIONAL_EVIDENCE_ROOT = OPERATIONAL_ROOT / "operational_observation_evidence
 OPERATIONAL_CYCLE_ROOT = OPERATIONAL_ROOT / "operational_cycles"
 OPERATIONAL_VIIRS_ROOT = OPERATIONAL_ROOT / "operational_viirs_swaths"
 AVAILABILITY_CHECK_ROOT = OPERATIONAL_OUTCOME_ROOT / "_availability_checks"
+OPERATIONAL_MODEL_ROOT = DATA_ROOT / "wildfire_risk_models" / "operational"
+OPERATIONAL_FORECAST_ROOT = DATA_ROOT / "wildfire_predictions" / "operational"
+OPERATIONAL_EVALUATION_POLICY_PATH = (
+    ROOT / "contracts" / "operational_wildfire_evaluation_policy_v1.json"
+)
 MAX_OPERATIONAL_STATUS_ITEMS = 25
 MAX_OPERATIONAL_STATUS_DIRECTORY_ENTRIES = 5_000
 MAX_OPERATIONAL_STATUS_MANIFESTS = 100
@@ -48,6 +59,7 @@ MAX_OPERATIONAL_STATUS_MANIFEST_BYTES = 512 * 1024
 MAX_OPERATIONAL_STATUS_ARTIFACT_HASH_BYTES = 1 * 1024 * 1024
 MAX_OPERATIONAL_STATUS_ARTIFACT_HASH_BUDGET_BYTES = 8 * 1024 * 1024
 MAX_OPERATIONAL_STATUS_ARTIFACTS_PER_MANIFEST = 32
+OPERATIONAL_FORECAST_PROJECTION_SCHEMA_VERSION = 1
 MAX_OPERATIONAL_VIIRS_MANIFEST_BYTES = 8 * 1024 * 1024
 MAX_OPERATIONAL_EVIDENCE_SCAN_ITEMS = 500
 MAX_OPERATIONAL_EVIDENCE_DIRECTORY_ENTRIES = 5_000
@@ -55,6 +67,7 @@ MAX_OPERATIONAL_EVIDENCE_MANIFEST_BYTES = 64 * 1024
 MAX_BODY_BYTES = 16_384
 MAX_QUESTION_CHARS = 2_000
 MAX_REPORT_CHARS = 8_000
+MAX_DISPLAY_COUNT = 10**18 - 1
 MAX_JSON_BYTES = 2_000_000
 MAX_GEOJSON_BYTES = 3_500_000
 MAX_LOCAL_LLM_RESPONSE_BYTES = 1_000_000
@@ -136,6 +149,31 @@ def read_json(path: Path) -> dict[str, Any] | None:
         value = json.loads(path.read_text(encoding="utf-8"))
         return value if isinstance(value, dict) else None
     except (OSError, RuntimeError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate_json_key")
+        value[key] = item
+    return value
+
+
+def _read_json_reject_duplicate_keys(path: Path, byte_limit: int) -> dict[str, Any] | None:
+    try:
+        if not path.is_file() or path.stat().st_size > byte_limit:
+            return None
+        with path.open("rb") as stream:
+            payload = stream.read(byte_limit + 1)
+        if len(payload) > byte_limit:
+            return None
+        value = json.loads(
+            payload.decode("utf-8"), object_pairs_hook=_unique_json_object,
+        )
+        return value if isinstance(value, dict) else None
+    except (OSError, RuntimeError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return None
 
 
@@ -237,6 +275,62 @@ def _gold_record(run_dir: Path) -> dict[str, Any] | None:
     return summary
 
 
+def _prospective_inference_compatibility(
+    feature_columns: Any,
+    feature_contract_id: Any,
+    feature_contract_sha256: Any,
+) -> dict[str, Any]:
+    """Compare a saved model's input schema with the pinned prospective feature contract."""
+    required = list(PREDICTOR_COLUMNS)
+    if (not isinstance(feature_columns, list) or not feature_columns
+            or len(feature_columns) > 256
+            or any(not isinstance(item, str) or not item or len(item) > 120
+                   for item in feature_columns)
+            or len(set(feature_columns)) != len(feature_columns)):
+        return {
+            "status": "unknown",
+            "contract_id": FEATURE_CONTRACT_ID,
+            "contract_sha256": FEATURE_CONTRACT_SHA256,
+            "model_feature_count": None,
+            "required_predictor_count": len(required),
+            "missing_predictor_count": None,
+            "extra_model_feature_count": None,
+            "blocker": "model_feature_columns_missing_or_invalid",
+        }
+
+    model_set = set(feature_columns)
+    required_set = set(required)
+    missing = [item for item in required if item not in model_set]
+    extra = [item for item in feature_columns if item not in required_set]
+    feature_names_match = not missing and not extra
+    feature_order_matches = feature_columns == required
+    contract_is_pinned = (
+        feature_contract_id == FEATURE_CONTRACT_ID
+        and feature_contract_sha256 == FEATURE_CONTRACT_SHA256
+    )
+    if not feature_names_match:
+        status = "model_feature_contract_mismatch"
+    elif not feature_order_matches:
+        status = "feature_order_mismatch"
+    elif contract_is_pinned:
+        status = "compatible"
+    else:
+        status = "feature_columns_match_contract_unpinned"
+    return {
+        "status": status,
+        "contract_id": FEATURE_CONTRACT_ID,
+        "contract_sha256": FEATURE_CONTRACT_SHA256,
+        "model_feature_count": len(feature_columns),
+        "required_predictor_count": len(required),
+        "missing_predictor_count": len(missing),
+        "extra_model_feature_count": len(extra),
+        "missing_predictors": missing,
+        "extra_model_features": extra,
+        "feature_order_matches_contract": feature_order_matches,
+        "blocker": status if status != "compatible" else None,
+    }
+
+
 def _model_record(run_dir: Path) -> dict[str, Any] | None:
     report = read_json(run_dir / "report.json")
     if not report or report.get("status") != "complete":
@@ -331,6 +425,11 @@ def _model_record(run_dir: Path) -> dict[str, Any] | None:
         "period": report.get("period"),
         "target": report.get("target"),
         "algorithm": report.get("algorithm"),
+        "prospective_inference_compatibility": _prospective_inference_compatibility(
+            report.get("feature_columns"),
+            report.get("feature_contract_id"),
+            report.get("feature_contract_sha256"),
+        ),
         "threshold_policy": report.get("threshold"),
         "evaluation": {key: metrics.get(key) for key in (
             "rows", "positive_rows", "prevalence", "brier", "log_loss",
@@ -472,6 +571,7 @@ def _bounded_child_paths(
 def _safe_manifest_records(
     root: Path, limit: int = MAX_OPERATIONAL_STATUS_MANIFESTS,
     *, manifest_byte_limit: int | None = None,
+    reject_duplicate_keys: bool = False,
 ) -> tuple[list[tuple[str, dict[str, Any], float]], dict[str, int | bool]]:
     if manifest_byte_limit is None:
         manifest_byte_limit = MAX_OPERATIONAL_STATUS_MANIFEST_BYTES
@@ -503,7 +603,10 @@ def _safe_manifest_records(
             if manifest_path.stat().st_size > manifest_byte_limit:
                 stats["oversized_manifests"] = int(stats["oversized_manifests"]) + 1
                 continue
-            manifest = read_json(manifest_path)
+            manifest = (
+                _read_json_reject_duplicate_keys(manifest_path, manifest_byte_limit)
+                if reject_duplicate_keys else read_json(manifest_path)
+            )
             if manifest is None:
                 continue
             records.append((child_name, manifest, child_mtime))
@@ -1348,6 +1451,229 @@ def _settled_label_bundle_status() -> dict[str, Any]:
         }
 
 
+def _confined_data_directory_state(path: Path) -> str:
+    """Classify a fixed data directory without following it outside data/."""
+    data_root = _confined_data_root()
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "unavailable"
+    try:
+        resolved = path.resolve(strict=True)
+        if (data_root is None or not resolved.is_relative_to(data_root)
+                or resolved == data_root):
+            return "unsafe_path"
+        return "present" if resolved.is_dir() else "not_a_directory"
+    except FileNotFoundError:
+        # A dangling symlink exists but does not identify a safe data directory.
+        return "unsafe_path"
+    except (OSError, RuntimeError):
+        return "unavailable"
+
+
+def _operational_forecast_availability() -> dict[str, Any]:
+    """Report operational model/forecast availability without loading or serving either."""
+    policy = None
+    policy_sha256 = None
+    policy_status = "unavailable"
+    try:
+        resolved_policy = OPERATIONAL_EVALUATION_POLICY_PATH.resolve()
+        resolved_project = ROOT.resolve()
+        if (resolved_policy.is_relative_to(resolved_project)
+                and resolved_policy != resolved_project
+                and resolved_policy.is_file()
+                and resolved_policy.stat().st_size <= 64 * 1024):
+            with resolved_policy.open("rb") as stream:
+                policy_bytes = stream.read((64 * 1024) + 1)
+            if len(policy_bytes) > 64 * 1024:
+                raise ValueError("policy_file_too_large")
+            policy = json.loads(
+                policy_bytes.decode("utf-8"),
+                object_pairs_hook=_unique_json_object,
+            )
+            if isinstance(policy, dict):
+                policy_sha256 = hashlib.sha256(policy_bytes).hexdigest()
+                policy_training = policy.get("training")
+                if (type(policy.get("schema_version")) is int
+                        and policy.get("schema_version") == 1
+                        and policy.get("policy_id") == "operational_wildfire_evaluation_policy_v1"
+                        and isinstance(policy.get("policy_status"), str)
+                        and policy.get("policy_status") in {"draft_inactive", "active"}
+                        and policy.get("feature_contract_id") == FEATURE_CONTRACT_ID
+                        and policy.get("label_contract_id") == LABEL_CONTRACT_ID
+                        and isinstance(policy_training, dict)
+                        and isinstance(policy_training.get("deployment_status"), str)
+                        and policy_training.get("deployment_status") in {
+                            "research_only_not_deployment_ready",
+                        }
+                        and isinstance(policy_training.get("operational_use_allowed"), bool)):
+                    policy_status = "metadata_available"
+                else:
+                    policy_status = "review_required"
+    except (OSError, RuntimeError, ValueError):
+        policy = None
+        policy_sha256 = None
+        policy_status = "unavailable"
+
+    policy_training = policy.get("training") if isinstance(policy, dict) else None
+    policy_training = policy_training if isinstance(policy_training, dict) else {}
+    operational_use_claim = policy_training.get("operational_use_allowed") is True
+    if policy_status != "metadata_available" or operational_use_claim:
+        # This metadata-only route cannot authorize use; a positive policy claim
+        # stays unverified until the full trainer/deployment policy is validated.
+        operational_use_allowed: bool | None = None
+    else:
+        operational_use_allowed = False
+    deployment_policy = {
+        "status": policy_status,
+        "policy_id": policy.get("policy_id") if isinstance(policy, dict) else None,
+        "policy_status": policy.get("policy_status") if isinstance(policy, dict) else None,
+        "deployment_status": policy_training.get("deployment_status"),
+        "operational_use_claim": operational_use_claim,
+        "operational_use_allowed": operational_use_allowed,
+        "policy_sha256": policy_sha256,
+        "feature_contract_id": (
+            policy.get("feature_contract_id") if isinstance(policy, dict) else None
+        ),
+        "feature_contract_id_matches": (
+            policy_status == "metadata_available"
+            and policy.get("feature_contract_id") == FEATURE_CONTRACT_ID
+        ),
+        "label_contract_id_matches": (
+            policy_status == "metadata_available"
+            and policy.get("label_contract_id") == LABEL_CONTRACT_ID
+        ),
+    }
+
+    model_root_state = _confined_data_directory_state(OPERATIONAL_MODEL_ROOT)
+    model_records, model_scan = _safe_manifest_records(
+        OPERATIONAL_MODEL_ROOT, reject_duplicate_keys=True,
+    )
+    model_items: list[dict[str, Any]] = []
+    metadata_match_count = 0
+    for name, manifest, _modified in model_records:
+        artifact_metadata = manifest.get("artifacts")
+        artifact_names = (
+            [key for key, value in artifact_metadata.items()
+             if isinstance(key, str) and isinstance(value, dict)][:MAX_OPERATIONAL_STATUS_ARTIFACTS_PER_MANIFEST]
+            if isinstance(artifact_metadata, dict) else []
+        )
+        artifacts_metadata_valid = (
+            isinstance(artifact_metadata, dict)
+            and {"model.joblib", "report.json", "heldout_test.parquet"}.issubset(
+                set(artifact_names)
+            )
+            and all(
+                isinstance(artifact_metadata.get(key), dict)
+                and isinstance(artifact_metadata[key].get("sha256"), str)
+                and re.fullmatch(r"[a-fA-F0-9]{64}", artifact_metadata[key]["sha256"]) is not None
+                and isinstance(artifact_metadata[key].get("bytes"), int)
+                and not isinstance(artifact_metadata[key].get("bytes"), bool)
+                and artifact_metadata[key]["bytes"] >= 0
+                for key in artifact_names
+            )
+        )
+        feature_contract_matches = (
+            manifest.get("feature_contract_id") == FEATURE_CONTRACT_ID
+            and manifest.get("feature_contract_sha256") == FEATURE_CONTRACT_SHA256
+        )
+        policy_matches = (
+            policy_status == "metadata_available"
+            and manifest.get("policy_id") == deployment_policy["policy_id"]
+            and manifest.get("policy_sha256") == policy_sha256
+        )
+        metadata_matches = (
+            type(manifest.get("schema_version")) is int
+            and manifest.get("schema_version") == 1
+            and manifest.get("model_run_id") == name
+            and RUN_ID_RE.fullmatch(name) is not None
+            and manifest.get("status") == "complete"
+            and manifest.get("training_ready") is True
+            and feature_contract_matches
+            and policy_matches
+            and artifacts_metadata_valid
+        )
+        if metadata_matches:
+            metadata_match_count += 1
+        if len(model_items) < MAX_OPERATIONAL_STATUS_ITEMS:
+            model_items.append({
+                "model_run_id": name[:120],
+                "manifest_status": manifest.get("status") if isinstance(manifest.get("status"), str) else "invalid",
+                "manifest_metadata_status": (
+                    "contract_match_unverified_artifacts" if metadata_matches else "review_required"
+                ),
+                "feature_contract_matches": feature_contract_matches,
+                "policy_matches_current_file": policy_matches,
+                "training_ready_claim": manifest.get("training_ready") is True,
+                "artifact_count_claimed": len(artifact_metadata) if isinstance(artifact_metadata, dict) else 0,
+                "artifact_hashes_verified": False,
+            })
+
+    if model_root_state == "absent" and not model_records:
+        model_status = "no_operational_model"
+    elif model_root_state != "present":
+        model_status = "model_root_unavailable_or_unsafe"
+    elif not model_records:
+        model_status = "no_readable_operational_model_manifests"
+    elif metadata_match_count:
+        model_status = "model_metadata_matches_contract_unverified_artifacts"
+    else:
+        model_status = "model_manifest_review_required"
+
+    forecast_root_state = _confined_data_directory_state(OPERATIONAL_FORECAST_ROOT)
+    forecast = {
+        "status": "not_served",
+        "available": False,
+        "output_root_state": forecast_root_state,
+        "historical_fallback_used": False,
+        "serving_route_implemented": False,
+        "reason": "prospective_forecast_serving_not_implemented",
+    }
+    blockers = ["prospective_forecast_serving_not_implemented"]
+    if model_status == "no_operational_model":
+        blockers.append("no_operational_model")
+    elif metadata_match_count == 0:
+        blockers.append("no_model_manifest_matches_current_feature_and_policy_pins")
+    if policy_status != "metadata_available":
+        blockers.append("current_policy_unavailable_or_invalid")
+    elif operational_use_allowed is None:
+        blockers.append("operational_use_requires_full_policy_validation")
+    elif not operational_use_allowed:
+        blockers.append("current_policy_does_not_allow_operational_use")
+    if forecast_root_state == "absent":
+        blockers.append("operational_forecast_output_root_missing")
+    elif forecast_root_state != "present":
+        blockers.append("operational_forecast_output_root_unavailable_or_unsafe")
+
+    return {
+        "schema_version": OPERATIONAL_FORECAST_PROJECTION_SCHEMA_VERSION,
+        "status": model_status,
+        "model_root_state": model_root_state,
+        "model_manifests_scanned": len(model_records),
+        "model_manifests_matching_contract_metadata": metadata_match_count,
+        "model_items_shown": len(model_items),
+        "model_items_capped": len(model_records) > len(model_items),
+        "verified_operational_model_count": 0,
+        "manifest_scan": {
+            **model_scan,
+            "directory_entry_limit": MAX_OPERATIONAL_STATUS_DIRECTORY_ENTRIES,
+            "manifest_limit": MAX_OPERATIONAL_STATUS_MANIFESTS,
+            "manifest_byte_limit": MAX_OPERATIONAL_STATUS_MANIFEST_BYTES,
+        },
+        "models": model_items,
+        "deployment_policy": deployment_policy,
+        "forecast": forecast,
+        "blockers": blockers,
+        "metadata_only": True,
+        "artifact_hashes_verified": False,
+        "provider_requests_performed": False,
+        "writes_performed": False,
+        "trainer_invoked": False,
+    }
+
+
 def operational_status() -> dict[str, Any]:
     """Summarize local prospective capture state without network calls or writes."""
     artifact_hash_budget = _new_status_artifact_hash_budget()
@@ -1359,10 +1685,66 @@ def operational_status() -> dict[str, Any]:
     )
     source_items: list[dict[str, Any]] = []
     source_status_counts: dict[str, int] = {}
+    source_identity_state_counts: dict[str, int] = {}
+    sidecar_archive_ids: list[str] = []
+    manual_reconciliation_archive_ids: list[str] = []
+    manual_reconciliation_items: list[dict[str, Any]] = []
     for index, (name, manifest, _modified) in enumerate(source_records):
+        identity_review = inspect_source_capture_identity(manifest)
+        raw_source_archive_id = (
+            manifest.get("archive_id", name) if isinstance(manifest, dict) else name
+        )
+        source_archive_id = (
+            raw_source_archive_id
+            if isinstance(raw_source_archive_id, str) and RUN_ID_RE.fullmatch(raw_source_archive_id)
+            else str(name)[:120]
+        )
+        if identity_review.get("identity_state") in {"incomplete", "invalid", "unknown"}:
+            verified_review = read_source_capture_identity_review(
+                source_archive_id, root=ROOT, source_root=OPERATIONAL_SOURCE_ROOT,
+                verify_gold_assets=False,
+            )
+            if verified_review.get("status") == "ready":
+                identity_review = verified_review
+            elif verified_review.get("status") == "unavailable":
+                identity_review = {
+                    **identity_review,
+                    "identity_state": "invalid",
+                    "reason": verified_review.get("reason", "identity_reconciliation_unavailable"),
+                }
+        validation_manifest = manifest
+        reconciled_pins = identity_review.get("reconciled_identity_pins")
+        if isinstance(reconciled_pins, dict) and isinstance(manifest, dict):
+            validation_manifest = dict(manifest)
+            gold_reference = manifest.get("gold_reference")
+            validation_manifest["gold_reference"] = {
+                **(gold_reference if isinstance(gold_reference, dict) else {}),
+                **reconciled_pins,
+            }
+        identity_state = identity_review.get("identity_state", "unknown")
+        source_identity_state_counts[identity_state] = (
+            source_identity_state_counts.get(identity_state, 0) + 1
+        )
+        reconciliation = identity_review.get("reconciliation")
+        if isinstance(reconciliation, dict):
+            sidecar_archive_ids.append(source_archive_id)
+        if (identity_state in {"incomplete", "invalid", "unknown"}
+                and isinstance(source_archive_id, str)):
+            manual_reconciliation_archive_ids.append(source_archive_id)
+            if len(manual_reconciliation_items) < 20:
+                missing_core_fields = identity_review.get("missing_core_fields", [])
+                manual_reconciliation_items.append({
+                    "archive_id": source_archive_id,
+                    "identity_state": identity_state,
+                    "missing_core_fields": (
+                        [field for field in missing_core_fields if isinstance(field, str)]
+                        if isinstance(missing_core_fields, list) else []
+                    ),
+                    "reason": identity_review.get("reason"),
+                })
         manifest_dir = OPERATIONAL_SOURCE_ROOT / name
         canonical_status = _canonical_operational_status(
-            manifest, name, "source", manifest_dir=manifest_dir
+            validation_manifest, name, "source", manifest_dir=manifest_dir
         )
         integrity = {"status": "not_applicable"}
         if index < MAX_OPERATIONAL_STATUS_ITEMS and canonical_status == "complete":
@@ -1373,9 +1755,14 @@ def operational_status() -> dict[str, Any]:
                 canonical_status = "unverified"
         if index < MAX_OPERATIONAL_STATUS_ITEMS:
             source_items.append({
-                "archive_id": manifest.get("archive_id", name),
+                "archive_id": source_archive_id,
                 "status": canonical_status,
                 "manifest_status_claimed": manifest.get("status", "unknown"),
+                "capture_identity_state": identity_state,
+                "capture_identity_missing_core_fields": identity_review.get(
+                    "missing_core_fields", []
+                ),
+                "capture_identity_reconciliation": identity_review.get("reconciliation"),
                 "created_at_utc": manifest.get("created_at_utc"),
                 "issue_time_utc": manifest.get("issue_time_utc"),
                 "target_end_exclusive_utc": manifest.get("target_end_exclusive_utc"),
@@ -1384,6 +1771,17 @@ def operational_status() -> dict[str, Any]:
                 "artifact_integrity": integrity,
             })
         source_status_counts[canonical_status] = source_status_counts.get(canonical_status, 0) + 1
+
+    source_identity_review = {
+        "manifest_identity_state_counts": source_identity_state_counts,
+        "sidecar_present_archive_ids": sidecar_archive_ids[:20],
+        "sidecar_present_truncated": len(sidecar_archive_ids) > 20,
+        "manual_reconciliation_required_archive_ids": manual_reconciliation_archive_ids[:20],
+        "manual_reconciliation_items": manual_reconciliation_items,
+        "manual_reconciliation_truncated": len(manual_reconciliation_archive_ids) > 20,
+        "manifests_reviewed": len(source_records),
+        "scan_limit_reached": source_scan_stats["scan_limit_reached"],
+    }
 
     candidate_items: list[dict[str, Any]] = []
     candidate_status_counts: dict[str, int] = {}
@@ -1650,6 +2048,7 @@ def operational_status() -> dict[str, Any]:
                 raw_plan_status = raw_training_plan.get("status")
                 valid_plan_statuses = {
                     "blocked", "ready", "already_trained", "complete",
+                    "reconciliation_available", "reservation_reconciled",
                     "training_failed", "review_required", "unavailable",
                     "contract_violation", "not_evaluated",
                 }
@@ -1665,6 +2064,7 @@ def operational_status() -> dict[str, Any]:
                     if isinstance(item, str)
                 ] if isinstance(raw_training_blockers, list) else []
                 collection = value.get("collection")
+                collection = collection if isinstance(collection, dict) else {}
                 viirs_summary = value.get("viirs_archives")
                 viirs_summary = viirs_summary if isinstance(viirs_summary, dict) else {}
                 next_poll_times = []
@@ -1690,8 +2090,26 @@ def operational_status() -> dict[str, Any]:
                     "cycle_id": value.get("cycle_id", Path(cycle_id).stem),
                     "created_at_utc": value.get("created_at_utc"),
                     "status": value.get("status", "unknown"),
+                    "mode": (
+                        value.get("mode") if isinstance(value.get("mode"), str)
+                        and value.get("mode") in {
+                            "dry_run", "execute", "offline_execute"
+                        } else "not_recorded"
+                    ),
+                    "offline_only": (
+                        value.get("offline_only")
+                        if isinstance(value.get("offline_only"), bool) else None
+                    ),
+                    "provider_calls_suppressed": (
+                        value.get("provider_calls_suppressed")
+                        if isinstance(value.get("provider_calls_suppressed"), bool) else None
+                    ),
                     "collection_status": (
                         collection.get("status") if isinstance(collection, dict) else None
+                    ),
+                    "provider_stage_skipped": (
+                        collection.get("provider_stage_skipped")
+                        if isinstance(collection.get("provider_stage_skipped"), bool) else None
                     ),
                     "outcomes_due": value.get("outcomes_due", 0),
                     "evidence_due": value.get("evidence_due", 0),
@@ -1721,12 +2139,22 @@ def operational_status() -> dict[str, Any]:
                         "planner_training_ready": (
                             raw_training_plan.get("planner_training_ready") is True
                         ),
-                        "trainer_invoked": raw_training_plan.get("trainer_invoked") is True,
+                        "trainer_invoked": (
+                            raw_training_plan.get("trainer_invoked")
+                            if isinstance(raw_training_plan.get("trainer_invoked"), bool)
+                            else None
+                        ),
                         "counts": training_counts,
                         "blockers": training_blockers,
                     },
-                    "trainer_invoked": value.get("trainer_invoked") is True,
-                    "auto_train_requested": value.get("auto_train_requested") is True,
+                    "trainer_invoked": (
+                        value.get("trainer_invoked")
+                        if isinstance(value.get("trainer_invoked"), bool) else None
+                    ),
+                    "auto_train_requested": (
+                        value.get("auto_train_requested")
+                        if isinstance(value.get("auto_train_requested"), bool) else None
+                    ),
                     "next_poll_at_utc": min(next_poll_times) if next_poll_times else None,
                 })
     except (OSError, RuntimeError):
@@ -1787,16 +2215,70 @@ def operational_status() -> dict[str, Any]:
         "Observation evidence không phải canonical label; ô không có observation vẫn là unknown, không phải âm.",
         "Auto-fit prospective cần bundle settled và preflight hoàn tất; chỉ chạy khi bật --execute --auto-train.",
     ])
+    source_readiness_blockers = list(blockers)
+    catalog_identity_index = read_capture_identity_index_status(root=ROOT)
+    catalog_identity_state = catalog_identity_index.get("status", "unavailable")
+    if catalog_identity_state != "ready":
+        catalog_blocker_by_state = {
+            "catalog_missing": (
+                "Catalog source capture identity chưa tồn tại; cần rà soát source archive "
+                "trước khi khởi tạo/chạy collector."
+            ),
+            "migration_required": (
+                "Catalog capture identity index cần migration; phải rà soát manifest bằng "
+                "backfill dry-run trước khi backfill có giám sát."
+            ),
+            "blocked": (
+                "Catalog capture identity index có identity thiếu dữ liệu; cần đối soát "
+                "manifest thủ công trước khi thu thập tiếp."
+            ),
+            "incomplete": (
+                "Catalog capture identity index chưa bao phủ đủ source archive; cần "
+                "đối soát manifest trước khi thu thập tiếp."
+            ),
+            "pending": (
+                "Catalog capture identity index đang chờ reconciliation; collector vẫn bị khóa."
+            ),
+        }
+        catalog_blocker = catalog_blocker_by_state.get(
+            catalog_identity_state,
+            "Không đọc/xác minh được catalog capture identity index; collector vẫn bị khóa.",
+        )
+        blockers.insert(0, catalog_blocker)
+        source_readiness_blockers.insert(0, catalog_blocker)
+    if manual_reconciliation_archive_ids:
+        review_items = []
+        for item in manual_reconciliation_items[:5]:
+            archive_id = item["archive_id"]
+            missing_fields = item["missing_core_fields"]
+            detail = (
+                f"{archive_id} thiếu {', '.join(missing_fields)}"
+                if missing_fields else f"{archive_id} ({item['identity_state']})"
+            )
+            review_items.append(detail)
+        if len(manual_reconciliation_archive_ids) > len(review_items):
+            review_items.append("…")
+        identity_review_blocker = (
+            "Capture identity cần đối soát thủ công: "
+            + "; ".join(review_items)
+            + "."
+        )
+        insert_at = 1 if catalog_identity_state != "ready" else 0
+        blockers.insert(insert_at, identity_review_blocker)
+        source_readiness_blockers.insert(insert_at, identity_review_blocker)
     latest_cycle = cycle_items[0] if cycle_items else None
     latest_training_plan = (
         latest_cycle.get("training_plan", {}) if isinstance(latest_cycle, dict) else {}
     )
     latest_plan_status = latest_training_plan.get("status", "not_recorded")
-    expected_ready = latest_plan_status in {"ready", "already_trained", "complete"}
+    expected_ready = latest_plan_status in {
+        "ready", "already_trained", "complete", "reservation_reconciled",
+    }
     latest_plan_ready = latest_training_plan.get("planner_training_ready") is True
     latest_training_status = latest_plan_status
     if latest_plan_status not in {
-        "blocked", "ready", "already_trained", "complete", "training_failed",
+        "blocked", "ready", "already_trained", "complete",
+        "reconciliation_available", "reservation_reconciled", "training_failed",
         "review_required", "unavailable", "contract_violation", "not_evaluated",
         "not_recorded",
     }:
@@ -1808,12 +2290,17 @@ def operational_status() -> dict[str, Any]:
         blockers.append("Saved cycle training status and readiness flag disagree.")
     bundle_discovery = _settled_label_bundle_status()
     if bundle_discovery["status"] == "not_found":
-        blockers.append("Chưa có settled-label bundle hoàn tất trong thư mục cục bộ.")
+        bundle_blocker = "Chưa có settled-label bundle hoàn tất trong thư mục cục bộ."
+        blockers.append(bundle_blocker)
+        source_readiness_blockers.append(bundle_blocker)
     elif bundle_discovery["status"] in {"review_required", "unavailable", "contract_violation"}:
-        blockers.append(bundle_discovery.get("blocker") or "Settled-label bundle discovery cần review.")
+        bundle_blocker = bundle_discovery.get("blocker") or "Settled-label bundle discovery cần review."
+        blockers.append(bundle_blocker)
+        source_readiness_blockers.append(bundle_blocker)
     cycle_plan_blockers = latest_training_plan.get("blockers", [])
     if isinstance(cycle_plan_blockers, list):
         blockers.extend(item for item in cycle_plan_blockers if isinstance(item, str))
+    operational_forecast = _operational_forecast_availability()
     return {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
         "mode": "offline_read_only",
@@ -1823,6 +2310,7 @@ def operational_status() -> dict[str, Any]:
             "shown": len(source_items),
             "scanned": len(source_records),
             "status_counts": source_status_counts,
+            "capture_identity_review": source_identity_review,
             "directory_entries_scanned": source_scan_stats["directory_entries_scanned"],
             "scan_limit_reached": source_scan_stats["scan_limit_reached"],
             "directory_entry_limit": MAX_OPERATIONAL_STATUS_DIRECTORY_ENTRIES,
@@ -1926,13 +2414,16 @@ def operational_status() -> dict[str, Any]:
                 latest_cycle.get("created_at_utc")
                 if isinstance(latest_cycle, dict) else None
             ),
-            "trainer_invoked": latest_cycle.get("trainer_invoked") is True
-            if isinstance(latest_cycle, dict) else False,
-            "auto_train_requested": latest_cycle.get("auto_train_requested") is True
-            if isinstance(latest_cycle, dict) else False,
+            "trainer_invoked": latest_cycle.get("trainer_invoked")
+            if isinstance(latest_cycle, dict) else None,
+            "auto_train_requested": latest_cycle.get("auto_train_requested")
+            if isinstance(latest_cycle, dict) else None,
             "label_bundle_discovery": bundle_discovery,
+            "catalog_capture_identity_index": catalog_identity_index,
+            "source_readiness_blockers": list(dict.fromkeys(source_readiness_blockers)),
             "blockers": list(dict.fromkeys(blockers)),
         },
+        "operational_forecast": operational_forecast,
         "artifact_integrity": {
             "algorithm": "SHA-256",
             "status": (
@@ -1983,19 +2474,60 @@ def _operational_status_provenance(status: dict[str, Any]) -> dict[str, list[str
             "operational_observation_evidence/*/*/manifest.json",
             "operational_viirs_swaths/*/manifest.json",
             "operational_cycles/*.json",
+            "wildfire_risk_models/operational/*/manifest.json",
+            "wildfire_predictions/operational",
         ],
-        "limitations": limitations,
+        "limitations": [
+            *limitations,
+            "Operational model manifests are metadata-only in this projection; model artifact hashes are not verified here.",
+            "Forecast availability stays false until a separate prospective serving path validates and serves a forecast artifact; historical runs are never fallback forecasts.",
+        ],
     }
 
 
 def operational_status_answer(status: dict[str, Any]) -> str:
     sources = status.get("source_archives", {})
+    capture_identity_review = (
+        sources.get("capture_identity_review", {}) if isinstance(sources, dict) else {}
+    )
+    capture_identity_review = (
+        capture_identity_review if isinstance(capture_identity_review, dict) else {}
+    )
+    manual_reconciliation_items = capture_identity_review.get(
+        "manual_reconciliation_items", []
+    )
+    manual_reconciliation_items = (
+        manual_reconciliation_items if isinstance(manual_reconciliation_items, list) else []
+    )
     candidates = status.get("candidates", {})
     viirs = status.get("viirs_archives", {})
     viirs_items = viirs.get("items", []) if isinstance(viirs, dict) else []
     latest_viirs = viirs_items[0] if isinstance(viirs_items, list) and viirs_items else {}
     outcomes = status.get("outcome_snapshots", {})
     poll = status.get("availability_poll", {})
+    operational_forecast = status.get("operational_forecast", {})
+    operational_forecast = (
+        operational_forecast if isinstance(operational_forecast, dict) else {}
+    )
+    operational_model_status = operational_forecast.get("status", "unavailable")
+    operational_forecast_result = operational_forecast.get("forecast", {})
+    operational_forecast_result = (
+        operational_forecast_result
+        if isinstance(operational_forecast_result, dict) else {}
+    )
+    deployment_policy = operational_forecast.get("deployment_policy", {})
+    deployment_policy = deployment_policy if isinstance(deployment_policy, dict) else {}
+    operational_use_allowed = deployment_policy.get("operational_use_allowed")
+    operational_use_label = (
+        "được cho phép" if operational_use_allowed is True
+        else "không được cho phép" if operational_use_allowed is False
+        else "chưa xác minh"
+    )
+    forecast_blockers = operational_forecast.get("blockers", [])
+    forecast_blockers = (
+        [item for item in forecast_blockers if isinstance(item, str)][:4]
+        if isinstance(forecast_blockers, list) else []
+    )
     latest_cycle = status.get("latest_cycle")
     latest_viirs_cycle = (
         latest_cycle.get("viirs_archives", {}) if isinstance(latest_cycle, dict) else {}
@@ -2015,6 +2547,10 @@ def operational_status_answer(status: dict[str, Any]) -> str:
         latest_plan_readiness = "huấn luyện lỗi"
     elif latest_plan_status == "review_required":
         latest_plan_readiness = "cần review"
+    elif latest_plan_status == "reconciliation_available":
+        latest_plan_readiness = "cần đối soát holdout; chưa chạy execute auto-train"
+    elif latest_plan_status == "reservation_reconciled":
+        latest_plan_readiness = "đã đối soát holdout; không fit lại model"
     elif latest_plan_status == "already_trained":
         latest_plan_readiness = "đã huấn luyện"
     elif latest_plan_status == "complete":
@@ -2035,22 +2571,54 @@ def operational_status_answer(status: dict[str, Any]) -> str:
         latest_plan_readiness if has_cycle_audit else "chưa có cycle preflight để ghi nhận"
     )
     auto_train_requested = (
-        "có" if training_status.get("auto_train_requested") is True else "không"
+        "có" if training_status.get("auto_train_requested") is True
+        else "không" if training_status.get("auto_train_requested") is False else "chưa ghi"
     ) if has_cycle_audit else "chưa có cycle audit để ghi nhận"
     trainer_invocation = (
-        "có" if training_status.get("trainer_invoked") is True else "không trong cycle audit"
+        "có" if training_status.get("trainer_invoked") is True
+        else "không trong cycle audit"
+        if training_status.get("trainer_invoked") is False else "chưa ghi trong cycle audit"
     ) if has_cycle_audit else "chưa có cycle audit để ghi nhận"
+    if has_cycle_audit:
+        latest_mode = latest_cycle.get("mode", "not_recorded")
+        offline_labels = _cycle_offline_execution_labels(latest_cycle)
+        offline_cycle_summary = (
+            "audit mâu thuẫn giữa offline mode/stage và cờ tổng hợp; cần đối chiếu bản ghi gốc"
+            if offline_labels["conflict"]
+            else "provider calls được audit ghi là bị chặn"
+            if offline_labels["provider_suppression_proven"]
+            else "dry-run; không chạy stage thực thi"
+            if latest_mode == "dry_run"
+            else "provider suppression không được ghi; xem trạng thái từng stage"
+        )
+        provider_stage_summary = (
+            "collection stage bị bỏ qua"
+            if latest_cycle.get("provider_stage_skipped") is True
+            else f"collection={latest_cycle.get('collection_status') or 'không ghi'}"
+        )
+        latest_cycle_summary = (
+            f"Lần chạy gần nhất: {latest_cycle.get('cycle_id')} · "
+            f"{latest_cycle.get('status')} · mode={offline_labels['mode_label']} · "
+            f"{offline_cycle_summary} · {provider_stage_summary}"
+        )
+    else:
+        latest_cycle_summary = "Chưa có cycle audit."
     lines = [
         "Tình trạng thu thập và huấn luyện ngoại tuyến",
+        f"Model operational: {operational_model_status}; đã xác minh artifact {operational_forecast.get('verified_operational_model_count', 0)}; manifest metadata match {operational_forecast.get('model_manifests_matching_contract_metadata', 0)}/{operational_forecast.get('model_manifests_scanned', 0)} (chưa rehash model artifacts).",
+        f"Policy triển khai: {deployment_policy.get('policy_status', 'unavailable')} · operational use hiệu lực {operational_use_label}.",
+        f"Forecast prospective đang phục vụ: {operational_forecast_result.get('available') is True} · trạng thái {operational_forecast_result.get('status', 'unavailable')} · historical fallback {operational_forecast_result.get('historical_fallback_used') is True}.",
+        f"Blocker forecast: {'; '.join(forecast_blockers) or operational_forecast_result.get('reason', 'chưa ghi')}.",
+        f"Catalog capture identity index: {training_status.get('catalog_capture_identity_index', {}).get('status', 'unavailable')}; source rows {training_status.get('catalog_capture_identity_index', {}).get('source_count', 'không ghi')}; indexed rows {training_status.get('catalog_capture_identity_index', {}).get('indexed_count', 'không ghi')}.",
         f"Source archives: hiển thị {sources.get('shown', 0)}/quét {sources.get('scanned', 0)}; trạng thái theo trường nhận dạng/schema của manifest {sources.get('status_counts', {})}.",
+        f"Capture identity manifest review: {capture_identity_review.get('manifest_identity_state_counts', {})}; sidecar đã ghi nhận {capture_identity_review.get('sidecar_present_archive_ids', [])} (Gold không rehash ở status); mục cần đối soát {manual_reconciliation_items[:5]}; detail preview capped {len(manual_reconciliation_items) > 5}; đã rà soát {capture_identity_review.get('manifests_reviewed', 0)} manifest, giới hạn scan đạt {capture_identity_review.get('scan_limit_reached', False)}.",
         f"Candidates: hiển thị {candidates.get('shown', 0)}/quét {candidates.get('scanned', 0)}; trạng thái theo trường nhận dạng/schema của manifest {candidates.get('status_counts', {})}.",
         f"VIIRS L2 inventory: hiển thị {viirs.get('shown', 0)}/quét {viirs.get('scanned', 0)}; trạng thái manifest nhất quán {viirs.get('status_counts', {})}; source pin đã đối chiếu tại máy: {latest_viirs.get('source_pin_verified', False)}, thời gian granule khớp khoảng 24h đã lưu: {latest_viirs.get('time_scope_verified', False)}, saved plan chưa tái tạo trong status route; bbox không xác nhận pixel coverage; pairing {latest_viirs.get('pairing_status', 'chưa có')}.",
         f"Outcome snapshots: hiển thị {outcomes.get('shown', 0)}/quét {outcomes.get('scanned', 0)}; trạng thái theo trường nhận dạng/schema của snapshot {outcomes.get('status_counts', {})}.",
         f"Observation evidence: hiển thị {status.get('observation_evidence', {}).get('shown', 0)}/valid {status.get('observation_evidence', {}).get('valid_manifests', 0)}; đã đọc {status.get('observation_evidence', {}).get('scanned', 0)} manifest trong scan có giới hạn; trạng thái {status.get('observation_evidence', {}).get('status_counts', {})}; chỉ là positive evidence, không gán nhãn âm.",
         f"Artifact SHA-256: {status.get('artifact_integrity', {}).get('status', 'not_reported')}; đã xác minh {status.get('artifact_integrity', {}).get('files_verified', 0)}, lệch kích thước/hash {status.get('artifact_integrity', {}).get('files_mismatched', 0)}, không hợp lệ {status.get('artifact_integrity', {}).get('files_invalid', 0)}, không khả dụng {status.get('artifact_integrity', {}).get('files_unavailable', 0)}, chưa đọc do giới hạn kích thước {status.get('artifact_integrity', {}).get('files_skipped_size', 0)}, budget {status.get('artifact_integrity', {}).get('files_skipped_budget', 0)} hoặc manifest {status.get('artifact_integrity', {}).get('files_skipped_manifest_limit', 0)}; đã đọc {status.get('artifact_integrity', {}).get('bytes_hashed', 0)}/{status.get('artifact_integrity', {}).get('request_byte_budget', 0)} bytes.",
         f"FIRMS SP poll kế tiếp: {poll.get('next_attempt_at_utc') or (latest_cycle.get('next_poll_at_utc') if latest_cycle else None) or 'chưa có lịch poll'}.",
-        f"Lần chạy gần nhất: {latest_cycle.get('cycle_id')} · {latest_cycle.get('status')}"
-        if latest_cycle else "Chưa có cycle audit.",
+        latest_cycle_summary,
         f"Evidence queue trong cycle gần nhất: {latest_cycle.get('evidence_due', 0)}; trạng thái {latest_cycle.get('observation_evidence_status_counts', {})}"
         if latest_cycle else "Chưa có evidence queue audit.",
         f"VIIRS stage trong cycle gần nhất: {latest_viirs_cycle.get('status', 'chưa có audit')}; batch xử lý {latest_viirs_cycle.get('due_count', 0)}/{latest_viirs_cycle.get('eligible_count', 0)} archive đủ điều kiện; deferred {latest_viirs_cycle.get('deferred_count', 0)}; scan limit reached {latest_viirs_cycle.get('source_scan_limit_reached', False)}; trạng thái snapshot {latest_viirs_cycle.get('record_status_counts', {})}; blockers {latest_viirs_cycle.get('blockers', [])}."
@@ -2069,6 +2637,240 @@ def operational_status_answer(status: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def is_recent_cycle_execution_question(question: str) -> bool:
+    normalized = " ".join(question.casefold().split())
+    asks_about_recent_cycle = any(
+        cue in normalized for cue in ("lần chạy gần nhất", "cycle gần nhất", "chu kỳ gần nhất")
+    )
+    asks_about_execution = any(
+        cue in normalized for cue in (
+            "api", "provider", "trainer", "huấn luyện", "train",
+        )
+    )
+    return asks_about_recent_cycle and asks_about_execution
+
+
+def _cycle_offline_execution_labels(cycle: dict[str, Any]) -> dict[str, Any]:
+    """Render offline-cycle state without hiding missing or conflicting audit fields."""
+    mode = cycle.get("mode")
+    collection_status = cycle.get("collection_status")
+    offline_stage_recorded = collection_status == "offline_only_provider_stage_skipped"
+    offline_execution_recorded = mode == "offline_execute"
+    offline_only = cycle.get("offline_only")
+    provider_suppressed = cycle.get("provider_calls_suppressed")
+    explicit_flags_disagree = (
+        isinstance(offline_only, bool)
+        and isinstance(provider_suppressed, bool)
+        and offline_only is not provider_suppressed
+    )
+    conflict = explicit_flags_disagree or (
+        offline_stage_recorded and (offline_only is False or provider_suppressed is False)
+    ) or (
+        offline_execution_recorded and (offline_only is False or provider_suppressed is False)
+    ) or (
+        mode == "execute"
+        and (offline_only is True or provider_suppressed is True or offline_stage_recorded)
+    )
+    provider_suppression_proven = (
+        not conflict
+        and (provider_suppressed is True or offline_execution_recorded)
+    )
+
+    if mode == "offline_execute":
+        mode_label = "thực thi ngoại tuyến (offline_execute)"
+    elif mode == "dry_run":
+        mode_label = "chạy thử không ghi dữ liệu"
+    elif mode == "execute":
+        mode_label = "thực thi"
+    else:
+        mode_label = "chưa ghi chế độ"
+
+    if conflict:
+        offline_label = "mâu thuẫn với mode/collection stage"
+        suppression_label = "mâu thuẫn với mode/collection stage"
+    else:
+        offline_label = (
+            "có" if offline_only is True
+            else "không" if offline_only is False
+            else "có (suy ra từ mode=offline_execute)"
+            if offline_execution_recorded else "chưa ghi"
+        )
+        suppression_label = (
+            "có" if provider_suppressed is True
+            else "không" if provider_suppressed is False
+            else "có (suy ra từ mode=offline_execute)"
+            if offline_execution_recorded else "chưa ghi"
+        )
+        if provider_suppressed is None and offline_stage_recorded:
+            suppression_label = "chưa ghi (collection stage đã bỏ qua; toàn cycle chưa xác nhận)"
+    return {
+        "mode_label": mode_label,
+        "offline_only_label": offline_label,
+        "provider_suppressed_label": suppression_label,
+        "offline_execution_recorded": offline_execution_recorded,
+        "offline_stage_recorded": offline_stage_recorded,
+        "provider_suppression_proven": provider_suppression_proven,
+        "conflict": conflict,
+    }
+
+
+def recent_cycle_execution_answer(status: dict[str, Any]) -> str:
+    latest = status.get("latest_cycle")
+    if not isinstance(latest, dict):
+        return "Chưa có cycle audit để xác nhận lần chạy gần nhất có gọi API hoặc trainer hay không."
+
+    labels = _cycle_offline_execution_labels(latest)
+    mode = latest.get("mode", "not_recorded")
+    if labels["conflict"]:
+        provider_summary = (
+            "API/provider: audit mâu thuẫn giữa mode/collection stage offline và cờ tổng hợp; "
+            "cần đối chiếu bản ghi gốc."
+        )
+    elif labels["provider_suppression_proven"]:
+        suppression_source = (
+            "mode=offline_execute"
+            if mode == "offline_execute"
+            else "cờ provider_calls_suppressed=true"
+        )
+        provider_summary = f"API/provider: audit ghi đã bị chặn theo {suppression_source}."
+    elif mode == "dry_run":
+        provider_summary = "API/provider: không được gọi trong dry-run."
+    elif labels["offline_stage_recorded"]:
+        provider_summary = (
+            "API/provider: collection stage được ghi là đã bỏ qua; trường này không xác nhận "
+            "trạng thái các provider stage khác trong cycle."
+        )
+    elif latest.get("provider_calls_suppressed") is False:
+        provider_summary = (
+            "API/provider: không bị chặn; audit này không xác nhận riêng request nào thực sự đã gửi."
+        )
+    else:
+        provider_summary = "API/provider: audit chưa ghi đủ thông tin để xác nhận."
+
+    if latest.get("trainer_invoked") is True:
+        trainer_summary = "Trainer: đã được gọi trong cycle audit."
+    elif latest.get("trainer_invoked") is False:
+        trainer_summary = "Trainer: không được gọi trong cycle audit."
+    else:
+        trainer_summary = "Trainer: cycle audit chưa ghi trạng thái invocation."
+
+    training_plan = latest.get("training_plan")
+    training_plan = training_plan if isinstance(training_plan, dict) else {}
+    plan_status = training_plan.get("status", "not_recorded")
+    blockers = training_plan.get("blockers", [])
+    blocker_summary = (
+        " Blocker: " + "; ".join(item[:180] for item in blockers[:3] if isinstance(item, str))
+        if isinstance(blockers, list) and blockers else ""
+    )
+    cycle_id = latest.get("cycle_id", "không có ID")
+    local_effect_summary = (
+        "Audit cycle đã được lưu cục bộ; các stage phụ thuộc provider bị bỏ qua."
+        if labels["provider_suppression_proven"] else ""
+    )
+    return "\n".join((
+        f"Cycle gần nhất {cycle_id} ({labels['mode_label']}; status={latest.get('status', 'unknown')}):",
+        provider_summary,
+        trainer_summary,
+        f"Training preflight: {plan_status}.{blocker_summary}",
+        *([local_effect_summary] if local_effect_summary else []),
+    ))
+
+
+def is_training_blocker_question(question: str) -> bool:
+    normalized = " ".join(question.casefold().split())
+    asks_why = any(cue in normalized for cue in (
+        "vì sao", "tại sao", "lý do gì", "sao chưa", "chưa thể",
+    ))
+    asks_training = any(cue in normalized for cue in (
+        "train", "trainer", "huấn luyện", "training",
+    ))
+    return asks_why and asks_training
+
+
+def training_blocker_answer(status: dict[str, Any]) -> str:
+    training = status.get("training")
+    training = training if isinstance(training, dict) else {}
+    latest = status.get("latest_cycle")
+    if not isinstance(latest, dict):
+        bundle = training.get("label_bundle_discovery")
+        bundle_status = bundle.get("status", "unavailable") if isinstance(bundle, dict) else "unavailable"
+        blockers = training.get("blockers", [])
+        blocker_items = [item[:600] for item in blockers[:3] if isinstance(item, str)] \
+            if isinstance(blockers, list) else []
+        detail = "; ".join(blocker_items) or f"bundle discovery={bundle_status}"
+        return (
+            f"Chưa có cycle preflight đã lưu. Lần quét cục bộ lúc "
+            f"{status.get('generated_at_utc', 'không ghi thời điểm')} chưa xác nhận readiness. "
+            f"Trạng thái bundle nhãn hiện tại: {bundle_status}. Blocker: {detail}"
+        )
+
+    plan = latest.get("training_plan")
+    plan = plan if isinstance(plan, dict) else {}
+    plan_status = plan.get("status", "not_recorded")
+    plan_blockers = plan.get("blockers", [])
+    plan_blockers = [item for item in plan_blockers if isinstance(item, str)] \
+        if isinstance(plan_blockers, list) else []
+    source_blockers = training.get("source_readiness_blockers", [])
+    source_blockers = [item for item in source_blockers if isinstance(item, str)] \
+        if isinstance(source_blockers, list) else []
+    relevant_source_markers = (
+        "source manifest", "candidate manifest", "label maturity/as-of",
+        "chronological split", "prospective settled-label dataset",
+        "capture identity index", "capture identity cần đối soát", "catalog",
+    )
+    supplementary = [
+        item for item in source_blockers
+        if any(marker in item.casefold() for marker in relevant_source_markers)
+    ][:2]
+    blocker_items = []
+    seen_blockers = set()
+    for item in plan_blockers[:3]:
+        identity = item.casefold()
+        if identity not in seen_blockers:
+            seen_blockers.add(identity)
+            blocker_items.append(item[:180])
+    if plan_status in {
+        "ready", "already_trained", "complete", "reservation_reconciled",
+    }:
+        cycle_reason = "preflight cycle không ghi blocker"
+    else:
+        cycle_reason = "; ".join(blocker_items) or "preflight không ghi blocker cụ thể"
+    source_blocker_items = []
+    source_seen = set()
+    for item in supplementary:
+        identity = item.casefold()
+        if identity not in source_seen:
+            source_seen.add(identity)
+            source_blocker_items.append(item[:600])
+    trainer = (
+        "Trainer đã được gọi trong cycle này."
+        if latest.get("trainer_invoked") is True
+        else "Trainer không được gọi trong cycle này."
+        if latest.get("trainer_invoked") is False
+        else "Cycle này không ghi trạng thái trainer invocation."
+    )
+    auto_train = (
+        "Auto-train đã được yêu cầu."
+        if latest.get("auto_train_requested") is True
+        else "Cycle này không yêu cầu auto-train."
+        if latest.get("auto_train_requested") is False
+        else "Cycle này không ghi cờ auto-train."
+    )
+    answer_lines = [
+        f"Preflight cycle {latest.get('cycle_id', 'không có ID')}: {plan_status}.",
+        f"Blocker của cycle: {cycle_reason}.",
+    ]
+    if source_blocker_items:
+        answer_lines.append(
+            f"Readiness nguồn ở lần quét cục bộ "
+            f"{status.get('generated_at_utc', 'không ghi thời điểm')}: "
+            + "; ".join(item.rstrip(". ") for item in source_blocker_items)
+            + "."
+        )
+    answer_lines.append(f"{auto_train} {trainer}")
+    return "\n".join(answer_lines)
+
+
 def is_operational_status_question(question: str) -> bool:
     normalized = " ".join(question.casefold().split())
     cues = (
@@ -2076,7 +2878,8 @@ def is_operational_status_question(question: str) -> bool:
         "scheduler", "trạng thái pipeline", "tình trạng pipeline",
         "sẵn sàng train", "train tự động", "collector", "archive",
         "viirs", "granule", "bằng chứng quan sát", "observation evidence", "evidence snapshot",
-        "nhãn prospective",
+        "nhãn prospective", "lần chạy gần nhất", "cycle gần nhất",
+        "gọi api", "gọi provider", "offline-only", "provider calls",
     )
     return any(cue in normalized for cue in cues)
 
@@ -2247,7 +3050,25 @@ def load_retrospective_prediction_map(run_id: str) -> dict[str, Any]:
 
 
 def format_count(value: Any) -> str:
-    return f"{value:,}" if isinstance(value, (int, float)) else "không có trong report"
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or (type(value) is float and not math.isfinite(value))
+            or abs(value) > MAX_DISPLAY_COUNT):
+        return "không có trong report"
+    return f"{value:,}"
+
+
+def _mapping_or_empty(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _finite_float(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def bootstrap_ci_summary(comparison: Any) -> str:
@@ -2275,9 +3096,13 @@ def bootstrap_ci_summary(comparison: Any) -> str:
 
 def concise_summary(record: dict[str, Any]) -> str:
     if record["kind"] == "forest_gold":
-        q = record.get("quality", {})
+        q = _mapping_or_empty(record.get("quality"))
         prevalence = q.get("positive_prevalence")
-        prevalence_text = f"{prevalence:.3%}" if isinstance(prevalence, (int, float)) else "không có trong report"
+        prevalence_number = _finite_float(prevalence)
+        prevalence_text = (
+            f"{prevalence_number:.3%}"
+            if prevalence_number is not None else "không có trong report"
+        )
         return (
             f"Gold run {record['run_id']} bao phủ {format_count(q.get('actual_grid_day_rows'))} ô-ngày, "
             f"{format_count(q.get('positive_rows'))} hàng dương ({prevalence_text}), "
@@ -2287,18 +3112,25 @@ def concise_summary(record: dict[str, Any]) -> str:
             f"{shown(q.get('operational_asof_eligible_rows'))} hàng. "
             "Dữ liệu này hồi cứu, không phải dự báo đang hoạt động."
         )
-    metric = record.get("evaluation", {})
+    metric = _mapping_or_empty(record.get("evaluation"))
+    algorithm = _mapping_or_empty(record.get("algorithm"))
+    compatibility = record.get("prospective_inference_compatibility")
+    compatibility = compatibility if isinstance(compatibility, dict) else {}
     return (
         f"Model run {record['run_id']} dùng Gold {record.get('gold_run_id')}; "
-        f"model chọn trên validation: {shown(record.get('algorithm', {}).get('selected_by_validation_average_precision') or record.get('algorithm', {}).get('selected_by_validation_brier'))}. "
+        f"model chọn trên validation: {shown(algorithm.get('selected_by_validation_average_precision') or algorithm.get('selected_by_validation_brier'))}. "
         f"Test 2025: Brier={shown(metric.get('brier'))}, AP={shown(metric.get('average_precision'))}, "
         f"precision={shown(metric.get('precision'))}, recall={shown(metric.get('recall'))}. "
+        f"Tương thích feature contract dự báo vận hành: "
+        f"{shown(compatibility.get('status'))} "
+        f"(thiếu {shown(compatibility.get('missing_predictor_count'))}, "
+        f"thừa {shown(compatibility.get('extra_model_feature_count'))}). "
         "Đây là đánh giá hồi cứu, không phải forecast vận hành."
     )
 
 
 def deterministic_report(record: dict[str, Any]) -> str:
-    retrieval_range = record.get("source_retrieval_range_utc") or {}
+    retrieval_range = _mapping_or_empty(record.get("source_retrieval_range_utc"))
     lines = [
         f"# Báo cáo run {record['run_id']}",
         "",
@@ -2310,7 +3142,7 @@ def deterministic_report(record: dict[str, Any]) -> str:
         f"- Retrieval các nguồn được ghi trong manifest (UTC): {retrieval_range.get('earliest', 'không có')} đến {retrieval_range.get('latest', 'không có')}",
     ]
     if record["kind"] == "forest_gold":
-        quality = record.get("quality", {})
+        quality = _mapping_or_empty(record.get("quality"))
         lines.extend([
             f"- Tổng ô-ngày: {shown(quality.get('actual_grid_day_rows'))}",
             f"- Dương: {shown(quality.get('positive_rows'))}; âm weak proxy: {shown(quality.get('weak_negative_rows'))}; unknown: {shown(quality.get('unknown_label_rows'))}",
@@ -2320,19 +3152,41 @@ def deterministic_report(record: dict[str, Any]) -> str:
             f"- Hàng đủ điều kiện as-of vận hành: {shown(quality.get('operational_asof_eligible_rows'))}",
         ])
     else:
-        metrics = record.get("evaluation") or {}
-        daily_alert_budget = metrics.get("daily_alert_budget") or {}
-        recall_at_5pct = metrics.get("recall_at_5pct") or {}
-        recall_at_20pct = metrics.get("recall_at_20pct") or {}
-        algorithm = record.get("algorithm") or {}
-        validation = record.get("validation") or {}
-        validation_metrics = validation.get("selected_model_metrics") or {}
-        baseline_test = record.get("baseline_test") or {}
-        baseline_smoothed_monthly_test = record.get("baseline_smoothed_monthly_test") or {}
-        spatial_holdout = record.get("spatial_holdout") or {}
-        spatial_metrics = spatial_holdout.get("test_metrics") or {}
-        operational_asof = record.get("operational_asof")
-        operational_asof = operational_asof if isinstance(operational_asof, dict) else {}
+        metrics = _mapping_or_empty(record.get("evaluation"))
+        daily_alert_budget = _mapping_or_empty(metrics.get("daily_alert_budget"))
+        recall_at_5pct = _mapping_or_empty(metrics.get("recall_at_5pct"))
+        recall_at_20pct = _mapping_or_empty(metrics.get("recall_at_20pct"))
+        algorithm = _mapping_or_empty(record.get("algorithm"))
+        validation = _mapping_or_empty(record.get("validation"))
+        validation_metrics = _mapping_or_empty(validation.get("selected_model_metrics"))
+        baseline_test = _mapping_or_empty(record.get("baseline_test"))
+        baseline_smoothed_monthly_test = _mapping_or_empty(
+            record.get("baseline_smoothed_monthly_test")
+        )
+        spatial_holdout = _mapping_or_empty(record.get("spatial_holdout"))
+        spatial_metrics = _mapping_or_empty(spatial_holdout.get("test_metrics"))
+        operational_asof = _mapping_or_empty(record.get("operational_asof"))
+        inference_compatibility = record.get("prospective_inference_compatibility")
+        inference_compatibility = (
+            inference_compatibility if isinstance(inference_compatibility, dict) else {}
+        )
+        threshold_policy = _mapping_or_empty(record.get("threshold_policy"))
+        validation_policy_result = _mapping_or_empty(
+            threshold_policy.get("validation_policy_result")
+        )
+        monthly_test_metrics = _mapping_or_empty(record.get("monthly_test_metrics"))
+        fire_history_subgroups = _mapping_or_empty(
+            record.get("fire_history_subgroups_test")
+        )
+        ablations = _mapping_or_empty(record.get("ablations"))
+        no_fire_history = _mapping_or_empty(ablations.get("no_fire_history"))
+        no_fire_history_test = _mapping_or_empty(no_fire_history.get("test_metrics"))
+        no_fire_history_recall = _mapping_or_empty(
+            no_fire_history_test.get("recall_at_5pct")
+        )
+        bootstrap = _mapping_or_empty(record.get("paired_weekly_block_bootstrap"))
+        bootstrap_global = _mapping_or_empty(bootstrap.get("against_global_prevalence"))
+        bootstrap_monthly = _mapping_or_empty(bootstrap.get("against_smoothed_monthly"))
         lines.extend([
             f"- Model chọn: {shown(algorithm.get('selected_by_validation_average_precision') or algorithm.get('selected_by_validation_brier'))}",
             f"- Validation Brier model được chọn: {shown(validation_metrics.get('brier'))}",
@@ -2340,7 +3194,7 @@ def deterministic_report(record: dict[str, Any]) -> str:
             f"- Test precision/recall: {shown(metrics.get('precision'))}/{shown(metrics.get('recall'))}",
             f"- Test log loss/ROC-AUC/F1: {shown(metrics.get('log_loss'))}/{shown(metrics.get('roc_auc_secondary'))}/{shown(metrics.get('f1'))}",
             f"- Ngưỡng từ validation theo ngân sách cảnh báo trung bình 5%/ngày: {shown(metrics.get('threshold_from_validation'))}; "
-            f"trạng thái policy: {shown(((record.get('threshold_policy') or {}).get('validation_policy_result') or {}).get('status'))}",
+            f"trạng thái policy: {shown(validation_policy_result.get('status'))}",
             f"- Test alert fraction trung bình/ngày: {shown(daily_alert_budget.get('mean_daily_alert_fraction'))}; số ngày vượt 5%: {shown(daily_alert_budget.get('days_over_5pct'))}",
             f"- Recall@5%: {shown(recall_at_5pct.get('recall'))}; Recall@20%: {shown(recall_at_20pct.get('recall'))}",
             f"- Test calibration slope/intercept: {shown(metrics.get('calibration_slope_intercept'))}",
@@ -2351,37 +3205,46 @@ def deterministic_report(record: dict[str, Any]) -> str:
             f"{shown(operational_asof.get('row_availability_provenance_coverage'))}",
             "  Coverage provenance này không xác minh point-in-time availability.",
             f"- Model hồi cứu: {shown(record.get('retrospective_only'))}; sẵn sàng triển khai: {shown(record.get('deployment_ready'))}",
+            f"- Tương thích feature contract dự báo: {shown(inference_compatibility.get('status'))}; "
+            f"predictor thiếu/thừa: {shown(inference_compatibility.get('missing_predictor_count'))}/"
+            f"{shown(inference_compatibility.get('extra_model_feature_count'))}",
             f"- Validation Brier/AP/log loss: {shown(validation_metrics.get('brier'))}/{shown(validation_metrics.get('average_precision'))}/{shown(validation_metrics.get('log_loss'))}",
             f"- Baseline prevalence test Brier/AP: {shown(baseline_test.get('brier'))}/{shown(baseline_test.get('average_precision'))}",
             f"- Baseline tháng có làm trơn test Brier/AP: {shown(baseline_smoothed_monthly_test.get('brier'))}/{shown(baseline_smoothed_monthly_test.get('average_precision'))}",
             "- Kết quả test theo tháng: " + "; ".join(
-                f"{month}: AP={shown(item.get('average_precision'))}, Recall@5%={shown(item.get('recall_at_5pct', {}).get('recall'))}"
-                for month, item in sorted((record.get("monthly_test_metrics") or {}).items())
+                f"{month}: AP={shown(item.get('average_precision'))}, Recall@5%="
+                f"{shown(_mapping_or_empty(item.get('recall_at_5pct')).get('recall'))}"
+                for month, item in sorted(monthly_test_metrics.items())
+                if isinstance(item, dict)
             ),
             "- Nhóm fire-history (detection_count_7d): " + "; ".join(
                 f"{group}: n={shown(item.get('rows'))}, positives={shown(item.get('positive_rows'))}, AP={shown(item.get('average_precision'))}"
-                for group, item in (record.get("fire_history_subgroups_test") or {}).items()
+                for group, item in fire_history_subgroups.items()
                 if isinstance(item, dict)
             ),
             "- Ablation bỏ fire-history: " +
-            f"AP={shown(record.get('ablations', {}).get('no_fire_history', {}).get('test_metrics', {}).get('average_precision'))}; " +
-            f"Recall@5%={shown(record.get('ablations', {}).get('no_fire_history', {}).get('test_metrics', {}).get('recall_at_5pct', {}).get('recall'))}",
+            f"AP={shown(no_fire_history_test.get('average_precision'))}; " +
+            f"Recall@5%={shown(no_fire_history_recall.get('recall'))}",
             "- Paired weekly bootstrap model - global baseline: " +
-            f"status={shown(record.get('paired_weekly_block_bootstrap', {}).get('against_global_prevalence', {}).get('status'))}; " +
-            bootstrap_ci_summary(record.get('paired_weekly_block_bootstrap', {}).get('against_global_prevalence', {})),
+            f"status={shown(bootstrap_global.get('status'))}; " +
+            bootstrap_ci_summary(bootstrap_global),
             "- Paired weekly bootstrap model - baseline tháng: " +
-            f"status={shown(record.get('paired_weekly_block_bootstrap', {}).get('against_smoothed_monthly', {}).get('status'))}; " +
-            bootstrap_ci_summary(record.get('paired_weekly_block_bootstrap', {}).get('against_smoothed_monthly', {})),
+            f"status={shown(bootstrap_monthly.get('status'))}; " +
+            bootstrap_ci_summary(bootstrap_monthly),
             f"- Spatial holdout Brier/AP: {shown(spatial_metrics.get('brier'))}/{shown(spatial_metrics.get('average_precision'))}",
         ])
-    lines.extend(["", "## Giới hạn", *[f"- {item}" for item in record.get("limitations", [])]])
-    lines.extend(["", f"Nguồn kiểm chứng: {', '.join(record.get('evidence', []))}."])
+    limitations = record.get("limitations", [])
+    limitations = limitations if isinstance(limitations, list) else []
+    lines.extend(["", "## Giới hạn", *[f"- {item}" for item in limitations]])
+    evidence = record.get("evidence", [])
+    evidence = [item for item in evidence if isinstance(item, str)] if isinstance(evidence, list) else []
+    lines.extend(["", f"Nguồn kiểm chứng: {', '.join(evidence)}."])
     return "\n".join(lines)[:MAX_REPORT_CHARS]
 
 
 def offline_answer(question: str, record: dict[str, Any]) -> str:
     q = question.casefold()
-    retrieval_range = record.get("source_retrieval_range_utc") or {}
+    retrieval_range = _mapping_or_empty(record.get("source_retrieval_range_utc"))
     metadata_line = (f"Thời điểm tạo run (UTC): {record.get('created_at_utc') or 'không có trong report'}; "
                      f"source_manifest ghi nhận lúc (UTC): {record.get('source_manifest_recorded_at_utc') or 'không có'}; "
                      f"retrieval nguồn trong manifest (UTC): {retrieval_range.get('earliest', 'không có')} đến "
@@ -2393,6 +3256,8 @@ def offline_answer(question: str, record: dict[str, Any]) -> str:
     if record.get("kind") == "forest_model" and wants_asof:
         asof = record.get("operational_asof")
         asof = asof if isinstance(asof, dict) else {}
+        compatibility = record.get("prospective_inference_compatibility")
+        compatibility = compatibility if isinstance(compatibility, dict) else {}
         blockers = record.get("operational_blockers")
         blocker_text = "; ".join(str(item) for item in blockers[:4]) if isinstance(blockers, list) and blockers else "không có trong report"
         return (
@@ -2405,27 +3270,36 @@ def offline_answer(question: str, record: dict[str, Any]) -> str:
             "Coverage maturity là ước lượng, không xác minh thời điểm nhãn đã ổn định. "
             "Coverage provenance chỉ cho biết metadata phương pháp retrospective đã được ghi; nó không xác minh point-in-time availability. "
             f"Model hồi cứu={shown(record.get('retrospective_only'))}; sẵn sàng triển khai={shown(record.get('deployment_ready'))}. "
+            f"Tương thích feature contract dự báo={shown(compatibility.get('status'))}; "
+            f"predictor thiếu/thừa={shown(compatibility.get('missing_predictor_count'))}/"
+            f"{shown(compatibility.get('extra_model_feature_count'))}. "
             f"Blockers: {blocker_text}. Bằng chứng: Gold quality_report.json và model report.json."
         )
     if record.get("kind") == "forest_gold" and wants_asof:
-        quality = record.get("quality", {})
+        quality = _mapping_or_empty(record.get("quality"))
+        progress = _mapping_or_empty(record.get("progress_assessment"))
         return (
             f"Maturity nhãn đã xác minh: {shown(quality.get('label_settlement_maturity_verified'))}; "
             f"coverage maturity ước lượng={shown(quality.get('estimated_label_settlement_coverage_fraction'))}; "
             f"coverage hàng có phương pháp retrospective được ghi nhận nhưng thiếu available_at="
             f"{shown(quality.get('row_availability_provenance_coverage'))}; "
             f"hàng đủ điều kiện as-of vận hành={shown(quality.get('operational_asof_eligible_rows'))}. "
-            f"Gate={shown(record.get('progress_assessment', {}).get('operational_asof_gate'))}. "
+            f"Gate={shown(progress.get('operational_asof_gate'))}. "
             "Coverage maturity là ước lượng, không xác minh thời điểm nhãn đã ổn định. "
             "Coverage provenance không xác minh point-in-time availability; run chỉ dùng hồi cứu."
         )
     if any(word in q for word in ("hạn chế", "giới hạn", "limitations", "limitation", "hồi cứu", "retrospective", "vận hành", "live", "forecast")):
-        limitations = "\n".join(f"- {item}" for item in record.get("limitations", []))
+        raw_limitations = record.get("limitations", [])
+        limitations = "\n".join(
+            f"- {item}" for item in raw_limitations if isinstance(item, str)
+        ) if isinstance(raw_limitations, list) else ""
         return f"{concise_summary(record)}\n{metadata_line}\nGiới hạn đã ghi nhận:\n{limitations}\n\nTrả lời ngoại tuyến từ report đã lưu."
     if any(word in q for word in ("thời gian", "ngày tạo", "cập nhật", "mới nhất", "freshness", "retrieved", "retrieval", "timestamp")):
         return metadata_line + f"Khoảng dữ liệu nghiên cứu: {json.dumps(record.get('period'), ensure_ascii=False)}. Thời điểm retrieval không đồng nghĩa dữ liệu nguồn là dữ liệu thời gian thực."
     if record["kind"] == "forest_gold":
-        quality = record.get("quality", {})
+        quality = _mapping_or_empty(record.get("quality"))
+        evidence = record.get("evidence", [])
+        evidence_text = ", ".join(item for item in evidence if isinstance(item, str)) if isinstance(evidence, list) else "không có trong report"
         wants_unknown = any(word in q for word in ("unknown", "nhãn thiếu", "nhãn chưa biết", "chưa biết"))
         wants_coverage = any(word in q for word in ("coverage", "độ phủ", "bao phủ", "hoàn chỉnh", "completeness", "firms", "thời tiết", "weather", "địa hình", "terrain", "feature"))
         if wants_unknown or wants_coverage:
@@ -2444,71 +3318,101 @@ def offline_answer(question: str, record: dict[str, Any]) -> str:
                     f"weather-ready rows={shown(quality.get('weather_ready_row_fraction'))}; terrain coverage={shown(quality.get('terrain_grid_coverage'))}; "
                     f"valid terrain values={shown(quality.get('terrain_value_valid_fraction'))}."
                 )
-            return f"Gold {record['run_id']}: {' '.join(details)} Bằng chứng: {', '.join(record.get('evidence', []))}."
+            return f"Gold {record['run_id']}: {' '.join(details)} Bằng chứng: {evidence_text}."
         if any(word in q for word in ("khoảng cách", "distance", "weather points", "điểm thời tiết")):
             return (f"Khoảng cách gần nhất lớn nhất từ ô tới điểm thời tiết là "
                     f"{shown(quality.get('maximum_nearest_weather_distance_km'))} km; số điểm thời tiết="
                     f"{shown(quality.get('weather_points'))}. Bằng chứng: quality_report.json.")
     else:
         metrics = record.get("evaluation", {})
+        metrics = metrics if isinstance(metrics, dict) else {}
         if any(word in q for word in ("spatial", "không gian", "block", "không gian giữ lại")):
-            spatial = record.get("spatial_holdout", {})
-            heldout = spatial.get("test_metrics", {})
-            baseline = spatial.get("global_prevalence_baseline_test", {})
+            spatial = _mapping_or_empty(record.get("spatial_holdout"))
+            heldout = _mapping_or_empty(spatial.get("test_metrics"))
+            baseline = _mapping_or_empty(spatial.get("global_prevalence_baseline_test"))
             return (f"Spatial holdout ({shown(spatial.get('heldout_block_count'))} block): model Brier/AP="
                     f"{shown(heldout.get('brier'))}/{shown(heldout.get('average_precision'))}; baseline Brier/AP="
                     f"{shown(baseline.get('brier'))}/{shown(baseline.get('average_precision'))}. Bằng chứng: report.json.")
         if any(word in q for word in ("threshold", "ngưỡng", "alert fraction", "alert budget", "tỷ lệ cảnh báo")):
             budget = metrics.get("daily_alert_budget", {})
-            selection = ((record.get("threshold_policy") or {}).get("validation_policy_result") or {})
+            budget = budget if isinstance(budget, dict) else {}
+            threshold_policy = record.get("threshold_policy")
+            threshold_policy = threshold_policy if isinstance(threshold_policy, dict) else {}
+            selection = threshold_policy.get("validation_policy_result")
+            selection = selection if isinstance(selection, dict) else {}
+            recall_at_5pct = metrics.get("recall_at_5pct", {})
+            recall_at_5pct = recall_at_5pct if isinstance(recall_at_5pct, dict) else {}
             alert_fraction = budget.get("mean_daily_alert_fraction")
-            if isinstance(alert_fraction, (int, float)) and not isinstance(alert_fraction, bool) and math.isfinite(float(alert_fraction)):
-                alert_text = f"{shown(alert_fraction)} ({float(alert_fraction):.2%})"
+            alert_number = _finite_float(alert_fraction)
+            if alert_number is not None:
+                alert_text = f"{shown(alert_number)} ({alert_number:.2%})"
             else:
                 alert_text = shown(alert_fraction)
-            return (f"Ngưỡng từ validation={shown(metrics.get('threshold_from_validation'))}; "
+            threshold_value = metrics.get("threshold_from_validation")
+            threshold_number = _finite_float(threshold_value)
+            if threshold_number is not None:
+                threshold_text = f"{threshold_number:.10f}"
+            else:
+                threshold_text = shown(threshold_value)
+            days_over = budget.get("days_over_5pct")
+            test_days = recall_at_5pct.get("days")
+            days_text = (
+                f"{days_over}/{test_days}"
+                if type(days_over) is int and type(test_days) is int
+                and 0 <= days_over <= MAX_DISPLAY_COUNT
+                and 0 <= test_days <= MAX_DISPLAY_COUNT
+                else "không có trong report"
+            )
+            return (f"Ngưỡng từ validation={threshold_text}; "
                     f"policy={shown(selection.get('status'))}; AP test 2025={shown(metrics.get('average_precision'))}; "
                     f"tỷ lệ cảnh báo trung bình/ngày trên test={alert_text}; "
-                    f"số ngày vượt 5%={shown(budget.get('days_over_5pct'))}; "
-                    f"Recall@5%={shown(metrics.get('recall_at_5pct', {}).get('recall'))}; "
+                    f"số ngày vượt 5%={days_text}; "
+                    f"Recall@5%={shown(recall_at_5pct.get('recall'))}; "
                     f"được phép dùng vận hành={shown(selection.get('operational_use_permitted'))}. "
                     "Đây là đánh giá hồi cứu, không phải cảnh báo hiện tại.")
         if any(word in q for word in ("baseline", "đường cơ sở", "so sánh", "comparison")):
-            baseline = record.get("baseline_test", {})
-            monthly_baseline = record.get("baseline_smoothed_monthly_test", {})
+            baseline = _mapping_or_empty(record.get("baseline_test"))
+            monthly_baseline = _mapping_or_empty(record.get("baseline_smoothed_monthly_test"))
+            algorithm = _mapping_or_empty(record.get("algorithm"))
+            recall_at_5pct = _mapping_or_empty(metrics.get("recall_at_5pct"))
             return (f"Test model: Brier={shown(metrics.get('brier'))}, AP={shown(metrics.get('average_precision'))}; "
                     f"baseline prevalence: Brier={shown(baseline.get('brier'))}, AP={shown(baseline.get('average_precision'))}. "
                     f"baseline tháng làm trơn: Brier={shown(monthly_baseline.get('brier'))}, AP={shown(monthly_baseline.get('average_precision'))}. "
-                    f"Model được chọn bằng Average Precision trên validation: {shown(record.get('algorithm', {}).get('selected_by_validation_average_precision') or record.get('algorithm', {}).get('selected_by_validation_brier'))}. "
-                    f"Recall@5%={shown(metrics.get('recall_at_5pct', {}).get('recall'))}. "
+                    f"Model được chọn bằng Average Precision trên validation: {shown(algorithm.get('selected_by_validation_average_precision') or algorithm.get('selected_by_validation_brier'))}. "
+                    f"Recall@5%={shown(recall_at_5pct.get('recall'))}. "
                     "So sánh chỉ dùng test hồi cứu, không chứng minh khả năng forecast hiện hành.")
         if any(word in q for word in ("ablation", "fire-history", "lịch sử cháy", "detection_count_7d")):
-            groups = record.get("fire_history_subgroups_test", {})
-            no_history = groups.get("detection_count_7d_zero") or {}
-            with_history = groups.get("detection_count_7d_positive") or {}
-            ablation = (record.get("ablations") or {}).get("no_fire_history", {})
-            ablation = (ablation or {}).get("test_metrics", {}) or {}
+            groups = _mapping_or_empty(record.get("fire_history_subgroups_test"))
+            no_history = _mapping_or_empty(groups.get("detection_count_7d_zero"))
+            with_history = _mapping_or_empty(groups.get("detection_count_7d_positive"))
+            ablations = _mapping_or_empty(record.get("ablations"))
+            ablation = _mapping_or_empty(ablations.get("no_fire_history"))
+            ablation = _mapping_or_empty(ablation.get("test_metrics"))
+            ablation_recall = _mapping_or_empty(ablation.get("recall_at_5pct"))
             return (f"Test theo lịch sử FIRMS 7 ngày: nhóm không có detection n={shown(no_history.get('rows'))}, "
                     f"positive={shown(no_history.get('positive_rows'))}, "
                     f"AP={shown(no_history.get('average_precision'))}; "
                     f"nhóm có detection n={shown(with_history.get('rows'))}, "
                     f"AP={shown(with_history.get('average_precision'))}. "
                     f"Ablation bỏ toàn bộ fire-history: AP={shown(ablation.get('average_precision'))}, "
-                    f"Recall@5%={shown(ablation.get('recall_at_5pct', {}).get('recall'))}. "
+                    f"Recall@5%={shown(ablation_recall.get('recall'))}. "
                     "Đây là nhóm/ablation hồi cứu từ report đã lưu.")
         if any(word in q for word in ("tháng", "month", "mùa", "season")):
-            monthly = record.get("monthly_test_metrics") or {}
+            monthly = _mapping_or_empty(record.get("monthly_test_metrics"))
             summary = "; ".join(
                 f"{month}: n={shown(item.get('rows'))}, positive={shown(item.get('positive_rows'))}, "
-                f"AP={shown(item.get('average_precision'))}, Recall@5%={shown(item.get('recall_at_5pct', {}).get('recall'))}"
+                f"AP={shown(item.get('average_precision'))}, Recall@5%={shown(_mapping_or_empty(item.get('recall_at_5pct')).get('recall'))}"
                 for month, item in sorted(monthly.items())
+                if isinstance(month, str) and isinstance(item, dict)
             )
             return f"Test metrics theo tháng UTC (đây không phải định nghĩa mùa khô/mưa): {summary or 'không có trong report'}"
         if any(word in q for word in ("bootstrap", "uncertainty", "khoảng tin cậy", "confidence interval", "ci 95")):
-            bootstrap = record.get("paired_weekly_block_bootstrap", {})
-            return (f"Paired ISO-week bootstrap ({shown(bootstrap.get('against_global_prevalence', {}).get('requested_replicates'))} replicate yêu cầu). "
-                    f"Model - global baseline: {bootstrap_ci_summary(bootstrap.get('against_global_prevalence', {}))}; "
-                    f"model - baseline tháng: {bootstrap_ci_summary(bootstrap.get('against_smoothed_monthly', {}))}. "
+            bootstrap = _mapping_or_empty(record.get("paired_weekly_block_bootstrap"))
+            against_global = _mapping_or_empty(bootstrap.get("against_global_prevalence"))
+            against_monthly = _mapping_or_empty(bootstrap.get("against_smoothed_monthly"))
+            return (f"Paired ISO-week bootstrap ({shown(against_global.get('requested_replicates'))} replicate yêu cầu). "
+                    f"Model - global baseline: {bootstrap_ci_summary(against_global)}; "
+                    f"model - baseline tháng: {bootstrap_ci_summary(against_monthly)}. "
                     "Nếu số replicate hợp lệ thấp, cần xem trường valid_replicates trong report.")
     if any(word in q for word in ("brier", "log loss", "log-loss", "log_loss", "roc-auc", "roc_auc", "auc", "precision", "recall", "f1", "calibration", "reliability", "average precision", "average_precision", "đánh giá", "metric", "mô hình", "threshold", "ngưỡng", "spatial", "không gian")):
         if record["kind"] == "forest_model":
@@ -2516,11 +3420,13 @@ def offline_answer(question: str, record: dict[str, Any]) -> str:
         return "Run đã chọn là Gold dataset, chưa có model evaluation cho run này. " + concise_summary(record)
     if any(word in q for word in ("báo cáo", "report", "tóm tắt", "summary")):
         return deterministic_report(record) + "\n\nBáo cáo được tạo ngoại tuyến từ metadata và quality report đã lưu."
+    evidence = record.get("evidence", [])
+    evidence_text = ", ".join(item for item in evidence if isinstance(item, str)) if isinstance(evidence, list) else "không có trong report"
     return (concise_summary(record) + "\n" + metadata_line +
             "\nCâu hỏi ngoại tuyến hỗ trợ: nhãn/unknown, coverage và completeness, maturity/as-of, "
             "thời điểm tạo và retrieval, giới hạn; với model còn có test/validation metrics, baseline, "
             "threshold và spatial holdout. Câu hỏi ngoài phạm vi nhận danh sách nhóm trường hỗ trợ thay vì nội dung suy đoán. "
-            f"Bằng chứng: {', '.join(record.get('evidence', []))}.")
+            f"Bằng chứng: {evidence_text}.")
 
 
 def _bounded_context_text(value: Any, max_chars: int = MAX_LOCAL_CONTEXT_TEXT_CHARS) -> str | None:
@@ -2720,6 +3626,15 @@ def local_model_context(question: str, record: dict[str, Any]) -> dict[str, Any]
         "operational_blockers": _bounded_context_list(record.get("operational_blockers")) if any(
             word in q for word in ("operational", "vận hành", "forecast", "deploy", "triển khai", "threshold", "ngưỡng")
         ) or wants_maturity else None,
+        "prospective_inference_compatibility": (
+            _selected_context_fields(record.get("prospective_inference_compatibility"), (
+                "status", "contract_id", "model_feature_count", "required_predictor_count",
+                "missing_predictor_count", "extra_model_feature_count",
+                "feature_order_matches_contract", "blocker",
+            )) if any(word in q for word in (
+                "operational", "vận hành", "forecast", "dự báo", "deploy", "triển khai",
+            )) or wants_maturity or wants_limitations else None
+        ),
         "Primary chronological test 2025": {
             "rows": _bounded_context_value(metrics.get("rows")),
             "positive_rows": _bounded_context_value(metrics.get("positive_rows")),
@@ -3032,7 +3947,15 @@ def is_loopback_ipv4(host: str) -> bool:
 
 
 def shown(value: Any) -> Any:
-    return value if value is not None else "không có trong report"
+    if (value is None
+            or (type(value) is float and not math.isfinite(value))
+            or (type(value) is int and abs(value) > MAX_DISPLAY_COUNT)):
+        return "không có trong report"
+    if isinstance(value, dict):
+        return {key: shown(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [shown(item) for item in value]
+    return value
 
 
 def rate_limited(client_id: str) -> bool:
@@ -3177,6 +4100,24 @@ class Handler(BaseHTTPRequestHandler):
                     "run_id": record["run_id"],
                     "evidence": record.get("evidence", []),
                     "limitations": record.get("limitations", []),
+                }
+            elif is_recent_cycle_execution_question(question):
+                status = operational_status()
+                response = {
+                    "answer": recent_cycle_execution_answer(status),
+                    "mode": "offline",
+                    "engine": "deterministic_operational_status",
+                    "run_id": "operational_status",
+                    **_operational_status_provenance(status),
+                }
+            elif is_training_blocker_question(question):
+                status = operational_status()
+                response = {
+                    "answer": training_blocker_answer(status),
+                    "mode": "offline",
+                    "engine": "deterministic_operational_status",
+                    "run_id": "operational_status",
+                    **_operational_status_provenance(status),
                 }
             elif is_operational_status_question(question):
                 status = operational_status()

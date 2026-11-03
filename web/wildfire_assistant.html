@@ -96,6 +96,8 @@
         <button type="button" class="secondary" data-question="Run này còn giới hạn và bằng chứng gì?">Giới hạn và bằng chứng</button>
         <button type="button" class="secondary" data-question="Run này đã đủ điều kiện as-of để vận hành chưa?">Điều kiện vận hành</button>
         <button type="button" class="secondary" data-question="Tình trạng thu thập và readiness train thế nào?">Trạng thái pipeline</button>
+        <button type="button" class="secondary" data-question="Vì sao hệ thống chưa sẵn sàng train vận hành?">Vì sao chưa train?</button>
+        <button type="button" class="secondary" data-question="Lần chạy gần nhất có gọi API hay chạy trainer không?">API và huấn luyện</button>
       </div>
       <div class="actions">
         <button id="ask">Gửi câu hỏi</button>
@@ -259,9 +261,23 @@
       const integrity = item.artifact_integrity_verified
         ? 'Report/evaluation/model SHA: đã khớp refresh state'
         : 'Report/evaluation: khớp file evaluation; chưa có refresh integrity record';
+      const retrospectiveStatus = item.retrospective_only === true ? 'Có'
+        : item.retrospective_only === false ? 'Không' : 'chưa ghi';
+      const deploymentStatus = item.deployment_ready === true ? 'Có'
+        : item.deployment_ready === false ? 'Không' : 'chưa ghi';
+      const forecastCompatibility = item.prospective_inference_compatibility || {};
+      const forecastCompatibilityStatus = forecastCompatibility.status === 'compatible'
+        ? 'đã khớp contract đã ghim'
+        : forecastCompatibility.status === 'feature_columns_match_contract_unpinned'
+          ? 'tên feature khớp nhưng contract chưa được ghim'
+          : forecastCompatibility.status === 'feature_order_mismatch'
+            ? 'đủ feature nhưng sai thứ tự contract'
+          : forecastCompatibility.status === 'model_feature_contract_mismatch'
+            ? `không khớp: model ${forecastCompatibility.model_feature_count ?? '—'} feature, contract ${forecastCompatibility.required_predictor_count ?? '—'}, thiếu ${forecastCompatibility.missing_predictor_count ?? '—'}, thừa ${forecastCompatibility.extra_model_feature_count ?? '—'}`
+            : 'chưa xác định';
       const text = item.kind === 'forest_gold'
         ? `Gold ${item.run_id}\n${quality.actual_grid_day_rows ?? '—'} ô-ngày · ${quality.positive_rows ?? '—'} dương · ${quality.weak_negative_rows ?? '—'} âm weak proxy · ${quality.unknown_label_rows ?? '—'} unknown\nCoverage FIRMS: ${quality.target_source_api_coverage_fraction ?? '—'} · weather: ${quality.weather_feature_completeness ?? '—'} · terrain: ${quality.terrain_grid_coverage ?? '—'}\nHàng đủ điều kiện as-of vận hành: ${quality.operational_asof_eligible_rows ?? '—'}`
-        : `Model ${item.run_id}\nGold: ${item.gold_run_id ?? '—'} · chọn theo validation AP: ${item.algorithm?.selected_by_validation_average_precision ?? item.algorithm?.selected_by_validation_brier ?? '—'}\nTest Brier: ${metric.brier ?? '—'} · AP: ${metric.average_precision ?? '—'} · Recall@5%: ${metric.recall_at_5pct?.recall ?? '—'}\nThreshold validation: ${metric.threshold_from_validation ?? '—'} · policy: ${item.threshold_policy?.validation_policy_result?.status ?? 'không có trong report'}\nMean daily alerts test: ${metric.daily_alert_budget?.mean_daily_alert_fraction ?? '—'}\n${integrity}`;
+        : `Model ${item.run_id}\nGold: ${item.gold_run_id ?? '—'} · chọn theo validation AP: ${item.algorithm?.selected_by_validation_average_precision ?? item.algorithm?.selected_by_validation_brier ?? '—'}\nTest Brier: ${metric.brier ?? '—'} · AP: ${metric.average_precision ?? '—'} · Recall@5%: ${metric.recall_at_5pct?.recall ?? '—'}\nThreshold validation: ${metric.threshold_from_validation ?? '—'} · policy: ${item.threshold_policy?.validation_policy_result?.status ?? 'không có trong report'}\nMean daily alerts test: ${metric.daily_alert_budget?.mean_daily_alert_fraction ?? '—'}\nHồi cứu: ${retrospectiveStatus} · sẵn sàng triển khai: ${deploymentStatus}\nKhớp contract forecast: ${forecastCompatibilityStatus}\n${integrity}`;
       const retrieval = item.source_retrieval_range_utc || {};
       summary.textContent = text;
       metadataDetail.textContent = `Run tạo UTC: ${item.created_at_utc ?? '—'}\nSource manifest ghi nhận UTC: ${item.source_manifest_recorded_at_utc ?? '—'}\nRetrieval nguồn trong manifest UTC: ${retrieval.earliest ?? '—'} → ${retrieval.latest ?? '—'}\nKhoảng dữ liệu: ${JSON.stringify(item.period ?? {})}`;
@@ -364,7 +380,7 @@
         });
         predictionMap.append(path);
       }
-      mapStatus.textContent = `${payload.feature_count.toLocaleString('vi-VN')} ô · issue ${payload.issue_time_utc} UTC · cửa sổ [${payload.target_start_utc}, ${payload.target_end_utc}) · model ${item.run_id} · ${payload.artifact_integrity_verified ? 'đã xác minh refresh integrity' : 'chưa có refresh integrity record'}.`;
+      mapStatus.textContent = `${payload.feature_count.toLocaleString('vi-VN')} ô · trạng thái ${payload.status ?? 'chưa ghi'} · issue ${payload.issue_time_utc} UTC · cửa sổ [${payload.target_start_utc}, ${payload.target_end_utc}) · model ${item.run_id} · ${payload.artifact_integrity_verified ? 'đã xác minh refresh integrity' : 'chưa có refresh integrity record'}.`;
       if (payload.threshold_value !== null) {
         document.querySelector('.map-legend .legend-item:nth-child(2)').lastChild.textContent =
           `Ngưỡng validation ${(payload.threshold_value * 100).toFixed(3)}%`;
@@ -411,10 +427,67 @@
         const poll = result.availability_poll || {};
         const artifactIntegrity = result.artifact_integrity || {};
         const cycleScan = result.cycle_scan || {};
+        const operationalForecastProjectionPresent = result.operational_forecast !== null
+          && typeof result.operational_forecast === 'object'
+          && !Array.isArray(result.operational_forecast);
+        const operationalForecast = operationalForecastProjectionPresent
+          ? result.operational_forecast : {};
+        const operationalForecastProjectionCurrent = operationalForecastProjectionPresent
+          && operationalForecast.schema_version === 1;
+        const operationalModel = operationalForecast;
+        const forecastServingProjectionPresent = operationalForecast.forecast !== null
+          && typeof operationalForecast.forecast === 'object'
+          && !Array.isArray(operationalForecast.forecast);
+        const forecastServing = forecastServingProjectionPresent
+          ? operationalForecast.forecast : {};
+        const deploymentPolicyProjectionPresent = operationalForecast.deployment_policy !== null
+          && typeof operationalForecast.deployment_policy === 'object'
+          && !Array.isArray(operationalForecast.deployment_policy);
+        const deploymentPolicy = deploymentPolicyProjectionPresent
+          ? operationalForecast.deployment_policy : {};
+        const forecastBlockers = Array.isArray(operationalForecast.blockers)
+          ? operationalForecast.blockers.filter(item => typeof item === 'string').slice(0, 4)
+          : [];
+        const operationalForecastProjectionUsable = operationalForecastProjectionCurrent
+          && forecastServingProjectionPresent
+          && deploymentPolicyProjectionPresent
+          && Array.isArray(operationalForecast.blockers);
+        const policyPermissionStateConsistent = operationalForecastProjectionCurrent
+          && deploymentPolicyProjectionPresent
+          && deploymentPolicy.status === 'metadata_available'
+          && ((deploymentPolicy.operational_use_claim === false
+              && deploymentPolicy.operational_use_allowed === false)
+            || (deploymentPolicy.operational_use_claim === true
+              && deploymentPolicy.operational_use_allowed === null));
+        const effectivePermissionLabel = !policyPermissionStateConsistent
+          ? 'chưa xác minh'
+          : deploymentPolicy.operational_use_allowed === false
+            ? 'không được cho phép'
+            : 'chưa xác minh';
+        const forecastServingStateConsistent = operationalForecastProjectionCurrent
+          && forecastServingProjectionPresent
+          && forecastServing.available === false
+          && forecastServing.status === 'not_served'
+          && forecastServing.serving_route_implemented === false
+          && forecastServing.historical_fallback_used === false;
         const latest = result.latest_cycle;
         const trainingPlan = latest?.training_plan || {};
         const training = result.training || {};
         const bundle = training.label_bundle_discovery || {};
+        const captureIdentityReview = sources.capture_identity_review;
+        const captureIdentityProjectionPresent = captureIdentityReview != null
+          && typeof captureIdentityReview === 'object'
+          && Object.prototype.hasOwnProperty.call(training, 'catalog_capture_identity_index');
+        const catalogIdentityIndex = training.catalog_capture_identity_index || {};
+        const cycleProjectionPresent = Boolean(latest)
+          && ['mode', 'offline_only', 'provider_calls_suppressed']
+            .every(key => Object.prototype.hasOwnProperty.call(latest, key));
+        const missingStatusProjectionParts = [
+          ...(!captureIdentityProjectionPresent ? ['capture identity/catalog index'] : []),
+          ...(latest && !cycleProjectionPresent ? ['cycle mode/provider suppression'] : []),
+          ...(!operationalForecastProjectionUsable
+            ? ['operational model/forecast availability'] : []),
+        ];
         const planReadiness = !trainingPlan.status || trainingPlan.status === 'not_recorded'
           ? 'chưa có audit'
           : trainingPlan.status === 'blocked'
@@ -441,14 +514,62 @@
             ? 'chưa có preflight audit trong cycle'
             : planReadiness;
         const autoTrainRequested = hasCycleAudit
-          ? training.auto_train_requested ? 'có' : 'không'
+          ? training.auto_train_requested === true ? 'có'
+            : training.auto_train_requested === false ? 'không' : 'chưa ghi'
           : 'chưa có cycle audit để ghi nhận';
         const trainerInvocation = hasCycleAudit
-          ? training.trainer_invoked ? 'có' : 'không trong cycle audit'
+          ? training.trainer_invoked === true ? 'có'
+            : training.trainer_invoked === false ? 'không trong cycle audit'
+              : 'chưa ghi trong cycle audit'
           : 'chưa có cycle audit để ghi nhận';
+        const offlineStageRecorded = latest?.collection_status === 'offline_only_provider_stage_skipped';
+        const offlineExecutionRecorded = latest?.mode === 'offline_execute';
+        const explicitOfflineFlagsDisagree = typeof latest?.offline_only === 'boolean'
+          && typeof latest?.provider_calls_suppressed === 'boolean'
+          && latest.offline_only !== latest.provider_calls_suppressed;
+        const offlineAuditConflict = explicitOfflineFlagsDisagree
+          || (offlineStageRecorded && (latest?.offline_only === false
+            || latest?.provider_calls_suppressed === false))
+          || (offlineExecutionRecorded
+          && (latest?.offline_only === false || latest?.provider_calls_suppressed === false))
+          || (latest?.mode === 'execute' && (latest?.offline_only === true
+            || latest?.provider_calls_suppressed === true || offlineStageRecorded));
+        const inferredOfflineState = offlineExecutionRecorded && !offlineAuditConflict;
+        const offlineOnlyState = offlineAuditConflict
+          ? 'mâu thuẫn với mode/collection stage'
+          : latest?.offline_only === true ? 'có'
+          : latest?.offline_only === false ? 'không'
+          : inferredOfflineState ? 'có (suy ra từ mode=offline_execute)' : 'chưa ghi';
+        const providerSuppressedState = offlineAuditConflict
+          ? 'mâu thuẫn với mode/collection stage'
+          : latest?.provider_calls_suppressed === true ? 'có'
+          : latest?.provider_calls_suppressed === false ? 'không'
+          : inferredOfflineState ? 'có (suy ra từ mode=offline_execute)'
+          : offlineStageRecorded ? 'chưa ghi (collection stage đã bỏ qua; toàn cycle chưa xác nhận)' : 'chưa ghi';
+        const cycleModeLabel = latest?.mode === 'offline_execute'
+          ? 'thực thi ngoại tuyến (offline_execute)'
+          : latest?.mode === 'dry_run' ? 'dry_run'
+          : latest?.mode === 'execute' ? 'execute'
+          : 'chưa ghi';
+        const collectionStage = latest?.provider_stage_skipped === true
+          ? 'đã bỏ qua'
+          : offlineStageRecorded
+            ? 'đã bỏ qua (chỉ collection stage; không xác nhận mode toàn cycle)'
+            : latest?.collection_status || 'chưa ghi';
         const blockers = result.training?.blockers || [];
         const lines = [
           `Nguồn: hiển thị ${sources.shown ?? 0}/quét ${sources.scanned ?? 0} · ${JSON.stringify(sources.status_counts || {})}`,
+          ...(missingStatusProjectionParts.length
+            ? [`Cảnh báo backend: /api/operations thiếu projection ${missingStatusProjectionParts.join(' và ')}; trạng thái có thể đến từ phiên server cũ.`]
+            : []),
+          `Model operational: ${operationalForecastProjectionCurrent ? operationalModel.status || 'chưa xác minh' : 'API chưa cung cấp projection bản hiện hành'} · manifest metadata match ${operationalForecastProjectionCurrent ? operationalModel.model_manifests_matching_contract_metadata ?? 'chưa xác minh' : 'chưa xác minh'}/${operationalForecastProjectionCurrent ? operationalModel.model_manifests_scanned ?? 'chưa xác minh' : 'chưa xác minh'} · chi tiết ${operationalForecastProjectionCurrent ? operationalModel.model_items_shown ?? 'chưa xác minh' : 'chưa xác minh'}${operationalModel.model_items_capped === true ? ' (đã giới hạn)' : ''} · scan capped ${operationalForecastProjectionCurrent && operationalModel.manifest_scan ? operationalModel.manifest_scan.scan_limit_reached === true ? 'có' : 'không' : 'chưa xác minh'} · artifact đã xác minh ${operationalForecastProjectionCurrent ? operationalModel.verified_operational_model_count ?? 'chưa xác minh' : 'chưa xác minh'}. Metadata scan không rehash model files.`,
+          `Policy triển khai: ${deploymentPolicyProjectionPresent ? deploymentPolicy.policy_status || 'chưa xác minh' : 'API chưa cung cấp trạng thái'} · policy claim ${deploymentPolicy.operational_use_claim === true ? 'cho phép' : deploymentPolicy.operational_use_claim === false ? 'không cho phép' : 'chưa ghi'} · operational use hiệu lực ${effectivePermissionLabel}.`,
+          `Forecast 24h đang phục vụ: ${forecastServingStateConsistent ? 'không' : 'chưa xác minh'} · ${forecastServingStateConsistent ? forecastServing.status : 'trạng thái chưa xác minh'} · fallback model hồi cứu ${forecastServingStateConsistent ? 'không' : 'chưa xác minh'}.`,
+          `Lý do forecast chưa sẵn sàng: ${operationalForecastProjectionUsable ? forecastBlockers.join('; ') || forecastServing.reason || 'backend chưa ghi lý do' : 'API chưa cung cấp projection bản hiện hành'}.`,
+          `Catalog capture identity index: ${captureIdentityProjectionPresent ? catalogIdentityIndex.status || 'unavailable' : 'API chưa trả projection'} · source ${catalogIdentityIndex.source_count ?? 'chưa ghi'} · indexed ${catalogIdentityIndex.indexed_count ?? 'chưa ghi'}`,
+          captureIdentityProjectionPresent
+            ? `Capture identity manifest review: ${JSON.stringify(captureIdentityReview.manifest_identity_state_counts || {})} · sidecar đã ghi nhận ${JSON.stringify(captureIdentityReview.sidecar_present_archive_ids || [])} (Gold không rehash ở status) · cần đối soát ${JSON.stringify(captureIdentityReview.manual_reconciliation_required_archive_ids || [])} · thiếu trường ${JSON.stringify((captureIdentityReview.manual_reconciliation_items || []).slice(0, 5).map(item => ({archive_id: item.archive_id, missing_core_fields: item.missing_core_fields || []})))} · detail capped ${(captureIdentityReview.manual_reconciliation_items || []).length > 5} · scan capped ${Boolean(captureIdentityReview.scan_limit_reached)}`
+            : 'Capture identity manifest review: API chưa trả projection; không thể kết luận sidecar/index vắng mặt.',
           `Candidate: hiển thị ${candidates.shown ?? 0}/quét ${candidates.scanned ?? 0} · ${JSON.stringify(candidates.status_counts || {})}`,
           `Outcome: hiển thị ${outcomes.shown ?? 0}/quét ${outcomes.scanned ?? 0} · ${JSON.stringify(outcomes.status_counts || {})}`,
           `Evidence: hiển thị ${evidence.shown ?? 0}/quét ${evidence.scanned ?? 0} · ${JSON.stringify(evidence.status_counts || {})} · positive-only, không gán nhãn âm`,
@@ -457,7 +578,8 @@
           `Các scan còn lại cũng bị giới hạn 5.000 directory entries, 512 KiB/manifest: source ${sources.directory_entries_scanned ?? 0}/${sources.directory_entry_limit ?? 0} entries, ${sources.oversized_manifests ?? 0} oversized, capped ${Boolean(sources.scan_limit_reached)}; candidate ${candidates.directory_entries_scanned ?? 0}/${candidates.directory_entry_limit ?? 0}, ${candidates.oversized_manifests ?? 0} oversized, capped ${Boolean(candidates.scan_limit_reached)}; outcome ${outcomes.directory_entries_scanned ?? 0}/${outcomes.directory_entry_limit ?? 0}, ${outcomes.snapshot_directories_scanned ?? 0}/${outcomes.snapshot_limit ?? 0} snapshots, capped ${Boolean(outcomes.scan_limit_reached)}; cycle ${cycleScan.directory_entries_scanned ?? 0}/${cycleScan.directory_entry_limit ?? 0}, ${cycleScan.oversized_manifests ?? 0} oversized, capped ${Boolean(cycleScan.scan_limit_reached)}.`,
           `Status source/candidate/outcome cần identity/schema; artifact đầy đủ hiển thị được rehash SHA-256 tối đa ${artifactIntegrity.max_file_bytes ?? 0} bytes/file và ${artifactIntegrity.request_byte_budget ?? 0} bytes/lượt. Mismatch chuyển item sang unverified; file lớn/vượt budget được ghi riêng.`,
           `FIRMS SP poll kế tiếp: ${poll.next_attempt_at_utc || 'chưa có lịch poll'}`,
-          `Cycle gần nhất: ${latest ? `${latest.cycle_id} · ${latest.status}` : 'chưa có audit'}`,
+          `Cycle gần nhất: ${latest ? `${latest.cycle_id} · ${latest.status} · mode ${cycleModeLabel}` : 'chưa có audit'}`,
+          `Offline-only: ${offlineOnlyState} · provider calls bị chặn: ${providerSuppressedState} · collection stage: ${collectionStage}`,
           `Preflight cycle gần nhất: ${trainingPlan.status || 'chưa ghi'} · readiness ${planReadiness} · counts ${JSON.stringify(trainingPlan.counts || {})}`,
           ...(Array.isArray(trainingPlan.blockers) && trainingPlan.blockers.length
             ? [`Blockers preflight: ${trainingPlan.blockers.join(' · ')}`] : []),
