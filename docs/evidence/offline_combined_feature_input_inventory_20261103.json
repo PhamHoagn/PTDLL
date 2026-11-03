@@ -1,0 +1,68 @@
+{
+  "evidence_id": "offline_combined_feature_input_inventory_20261103",
+  "generated_at_utc": "2026-11-03T01:39:21.851082+00:00",
+  "gold": {
+    "era5_daily": {
+      "columns": [
+        "weather_grid_id",
+        "requested_lat",
+        "requested_lon",
+        "source_grid_lat",
+        "source_grid_lon",
+        "source_elevation_m",
+        "valid_date",
+        "temperature_2m_mean_c",
+        "temperature_2m_max_c",
+        "temperature_2m_min_c",
+        "relative_humidity_2m_mean_pct",
+        "relative_humidity_2m_min_pct",
+        "precipitation_sum_mm",
+        "wind_speed_10m_mean_ms",
+        "wind_speed_10m_max_ms"
+      ],
+      "date_max": "2025-12-31",
+      "date_min": "2021-12-25",
+      "duplicate_grid_date_rows": 0,
+      "artifact_sha256": "58da0a9b2dcfabe210e52c870ec6660a6495acf79adcba4253cf27575cd594cc",
+      "path": "data/wildfire_risk/risk_2022_2025_20261030T183240Z_762904c1/silver/era5_daily.parquet",
+      "rows": 67528,
+      "unique_dates": 1468,
+      "unique_weather_grids": 46
+    },
+    "manifest_sha256": "81fccf1b009c7d0058d67969adc14e13906176d75d049ddbee5dea4bb910a930",
+    "run_id": "risk_2022_2025_20261030T183240Z_762904c1",
+    "status": "complete"
+  },
+  "historical_weather_provenance": {
+    "code_evidence": [
+      "wildfire_risk_gold.py:601-603",
+      "wildfire_risk_gold.py:1236"
+    ],
+    "source": {
+      "dataset": "ERA5 reanalysis",
+      "features_end_at": "issue_time_utc - 1 day; no target-day actual weather",
+      "mode": "retrospective_assumed",
+      "model": "era5",
+      "name": "Open-Meteo Historical Weather API",
+      "operational_usable": false,
+      "spatial_resolution_degrees": 0.25
+    }
+  },
+  "interpretation": "Historical ERA5 values are retrospective_assumed and operational_usable=false; the existing forecast vintage failed and there is no local as-of operational source bundle for the combined inputs. Current inventory cannot train or score a prospective v2 model.",
+  "latest_operational_source": {
+    "archive_id": "vintage_20261101T0000Z_20261031T0000Z_6dd826fa",
+    "artifact_count": 0,
+    "error": "RuntimeError:open_meteo_fetch_failed_ConnectionError",
+    "status": "failed"
+  },
+  "network_requests_performed": false,
+  "required_operational_paths": {
+    "data/wildfire_refresh/operational_candidates": false,
+    "data/wildfire_refresh/operational_observation_evidence": false,
+    "data/wildfire_refresh/operational_outcomes": false,
+    "data/wildfire_risk_models/operational": false
+  },
+  "scope": "read-only local inventory for the user-approved historical-plus-forecast feature direction",
+  "tests_run": false,
+  "writes_performed": false
+}

@@ -1,0 +1,137 @@
+{
+  "acceptance": {
+    "candidate_inventory_completeness_verified": false,
+    "class_support_verified": false,
+    "maturity_and_opportunity_proofs_verified": false,
+    "model_matrix_preparation_ready": false,
+    "scoring_ready": false,
+    "settled_labels_verified": false,
+    "source_asof_verified": false,
+    "training_ready": false
+  },
+  "blockers": [
+    "evaluation_policy_not_approved_active",
+    "evaluation_policy_training_not_allowed",
+    "validation_cutoff_not_frozen",
+    "cohort_binding_not_approved_active",
+    "cohort_training_not_authorized",
+    "v3_trainer_integration_not_reviewed",
+    "source_asof_and_completeness_verifier_not_reviewed_and_pinned",
+    "settled_label_verifier_not_reviewed_and_pinned",
+    "candidate_issue_inventory_verifier_not_approved_active",
+    "chronological_split_and_target_purge_verifier_not_reviewed_and_pinned",
+    "candidate_label_crosswalk_adapter_not_approved_active",
+    "candidate_inventory_root_missing",
+    "v3_split_purge_not_computable_from_local_inventory",
+    "v3_settled_label_bundle_missing",
+    "v3_source_asof_completeness_not_verified",
+    "v3_settled_label_maturity_and_opportunity_proofs_not_verified",
+    "v3_candidate_label_adapter_not_integrated_with_trainer",
+    "v3_training_and_scoring_remain_disabled"
+  ],
+  "candidate_inventory": {
+    "blockers": [
+      "candidate_inventory_root_missing"
+    ],
+    "candidate_bundle_count": 0,
+    "candidate_issue_groups": [],
+    "complete_local_root_scan": false,
+    "manifest_authentication": "unsigned_local_self_consistency_only",
+    "network_requests_performed": false,
+    "provider_requests_performed": false,
+    "schema_version": 1,
+    "scoring_invoked": false,
+    "source_evidence_reverified": false,
+    "status": "blocked",
+    "training_invoked": false,
+    "verifier_code_sha256": "0637329454b78b50860bf7dc7d7ac882f359cc789386f454bc207389483f3200",
+    "verifier_id": "wildfire_combined_v3_local_candidate_inventory_reader",
+    "writes_performed": false
+  },
+  "candidate_issue_group_count": null,
+  "cohort_binding": {
+    "contract_id": "wildfire_combined_v3_candidate_label_cohort_binding_v1",
+    "sha256": "928a0d5a26a9d97f04e0570f354d55332a0e7c8c1b274488a6f4913938ee0fac",
+    "status": "design_only",
+    "trainer_integration_status": "not_implemented"
+  },
+  "command": "combined-v3-training-plan",
+  "evaluation_policy": {
+    "policy_id": "operational_wildfire_evaluation_policy_v3",
+    "policy_status": "draft_inactive",
+    "sha256": "526f75d87247876fd48090d2c90d0da7f4abc2d734dffa438c48ceae96606d46",
+    "validation_start_utc": null
+  },
+  "execution": {
+    "label_rows_read": false,
+    "model_deserialized": false,
+    "network_requests_performed": false,
+    "proof_rows_read": false,
+    "provider_requests_performed": false,
+    "scores_computed": false,
+    "trainer_invoked": false,
+    "writes_performed": false
+  },
+  "feature_contract": {
+    "contract_id": "wildfire_operational_forecast_24h_v3_combined",
+    "predictor_count": 26,
+    "sha256": "78cb662bf3ea5dc21298efa3691b7cc4d5be38df3f5903a927e3995033fb4cce",
+    "status": "design_only"
+  },
+  "matrix_preparation_blocker": "requires reviewed adapter plus approved source/label/split evidence",
+  "matrix_preparation_ready": false,
+  "planner_id": "wildfire_combined_v3_training_readiness_preflight",
+  "schema_version": 1,
+  "settled_label_bundle_inventory": {
+    "bundle_count": 0,
+    "bundle_manifests_read": false,
+    "label_proofs_verified": false,
+    "label_rows_read": false,
+    "root": "data/wildfire_refresh/operational_settled_labels_v3",
+    "status": "missing"
+  },
+  "split_purge_result": null,
+  "status": "blocked",
+  "verifier_pin_audit": {
+    "candidate_issue_inventory_verifier": {
+      "activation": "blocked_until_independently_reviewed_and_bound_to_source_completeness_verification",
+      "activation_approved": false,
+      "code_path": "wildfire_combined_v3_candidate_inventory.py",
+      "code_sha256": "0637329454b78b50860bf7dc7d7ac882f359cc789386f454bc207389483f3200",
+      "source_file_hash_matches": true,
+      "verifier_id": "wildfire_combined_v3_local_candidate_inventory_reader"
+    },
+    "candidate_label_crosswalk_adapter": {
+      "activation": "blocked_until_source_and_settled_label_verifiers_are_reviewed_and_pinned",
+      "activation_approved": false,
+      "code_path": "wildfire_combined_v3_candidate_label_crosswalk.py",
+      "code_sha256": "a25a317513956a71991fed244f69851c212a494012e1ba5be6ca6c62329e5bca",
+      "source_file_hash_matches": true,
+      "verifier_id": "wildfire_combined_v3_candidate_label_crosswalk_validator"
+    },
+    "chronological_split_and_target_purge_verifier": {
+      "activation": "blocked_until_independently_reviewed_with_local_inventory_binding_and_real_bundle_evidence",
+      "activation_approved": false,
+      "code_path": "wildfire_combined_v3_split_purge.py",
+      "code_sha256": null,
+      "source_file_hash_matches": false,
+      "verifier_id": "wildfire_combined_v3_split_purge_verifier"
+    },
+    "settled_label_verifier": {
+      "activation": "blocked_until_issue_scoped_outcome_and_proof_lineage_is_independently_verified",
+      "activation_approved": false,
+      "code_path": null,
+      "code_sha256": null,
+      "source_file_hash_matches": false,
+      "verifier_id": null
+    },
+    "source_asof_and_completeness_verifier": {
+      "activation": "blocked_until_independently_reviewed_local_verifier_is_implemented_and_pinned",
+      "activation_approved": false,
+      "code_path": null,
+      "code_sha256": null,
+      "source_file_hash_matches": false,
+      "verifier_id": null
+    }
+  }
+}
