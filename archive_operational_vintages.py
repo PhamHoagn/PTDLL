@@ -26,6 +26,7 @@ from dotenv import dotenv_values
 
 from bounded_download import download as bounded_download
 import wildfire_operational_catalog as operational_catalog
+from wildfire_gold_reference import gold_reference_pins as verify_gold_reference_pins
 
 
 UTC = timezone.utc
@@ -133,44 +134,9 @@ def load_weather_points(gold_run_id: str) -> tuple[pd.DataFrame, Path, str]:
 
 def gold_reference_pins(gold_run_id: str, points_path: Path,
                         points_sha256: str) -> dict[str, str]:
-    gold_dir = ROOT / "data" / "wildfire_risk" / safe_run_id(gold_run_id)
-    manifest_path = gold_dir / "manifest.json"
-    try:
-        gold_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise ValueError("gold_manifest_unreadable") from error
-    if (not isinstance(gold_manifest, dict) or gold_manifest.get("status") != "complete"
-            or gold_manifest.get("run_id") != gold_run_id):
-        raise ValueError("gold_manifest_not_complete")
-
-    grid_path = gold_dir / "gold" / "grid_5000m.parquet"
-    if not grid_path.is_file() or not points_path.is_file():
-        raise FileNotFoundError("gold_reference_artifact_missing")
-    outputs = gold_manifest.get("outputs")
-    if not isinstance(outputs, list):
-        raise ValueError("gold_manifest_output_inventory_missing")
-
-    def verify_output(path: Path, expected_sha256: str) -> None:
-        relative_name = path.relative_to(ROOT).as_posix().casefold()
-        matches = [item for item in outputs if isinstance(item, dict)
-                   and isinstance(item.get("name"), str)
-                   and Path(item["name"]).as_posix().casefold() == relative_name]
-        if len(matches) != 1:
-            raise ValueError("gold_reference_output_inventory_mismatch")
-        entry = matches[0]
-        if (entry.get("sha256") != expected_sha256
-                or entry.get("bytes") != path.stat().st_size
-                or sha256_file(path) != expected_sha256):
-            raise ValueError("gold_reference_output_integrity_mismatch")
-
-    grid_sha256 = sha256_file(grid_path)
-    verify_output(points_path, points_sha256)
-    verify_output(grid_path, grid_sha256)
-    return {
-        "gold_manifest_sha256": sha256_file(manifest_path),
-        "grid_path": grid_path.relative_to(ROOT).as_posix(),
-        "grid_sha256": grid_sha256,
-    }
+    return verify_gold_reference_pins(
+        gold_run_id, points_path, points_sha256, root=ROOT,
+    )
 
 
 def sha256_bytes(body: bytes) -> str:
