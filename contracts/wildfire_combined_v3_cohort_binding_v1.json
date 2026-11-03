@@ -1,0 +1,456 @@
+{
+  "schema_version": 1,
+  "contract_id": "wildfire_combined_v3_candidate_label_cohort_binding_v1",
+  "status": "design_only",
+  "authorization": {
+    "training_allowed": false,
+    "scoring_allowed": false,
+    "serving_allowed": false,
+    "synthetic_rows_allowed": false
+  },
+  "contracts": {
+    "feature_contract_id": "wildfire_operational_forecast_24h_v3_combined",
+    "feature_contract_sha256": "78cb662bf3ea5dc21298efa3691b7cc4d5be38df3f5903a927e3995033fb4cce",
+    "label_semantics_contract_id": "firms_matured_cell_window_event_24h_v1",
+    "label_semantics_contract_sha256": "7b506ea00eab8d7f943eaddb114aa39e4867cd84a8eef7ca24a023fbe67a7414"
+  },
+  "cohort": {
+    "scope": "one immutable training or evaluation cohort",
+    "candidate_identity": "candidate_v3_<feature_snapshot_id>",
+    "feature_row_key": [
+      "grid_id",
+      "issue_time_utc",
+      "feature_snapshot_id"
+    ],
+    "label_row_key": [
+      "grid_id",
+      "issue_time_utc",
+      "source_vintage_id"
+    ],
+    "candidate_label_crosswalk_key": [
+      "issue_time_utc",
+      "source_vintage_id"
+    ],
+    "candidate_label_crosswalk_value": [
+      "source_candidate_id",
+      "source_candidate_manifest_sha256",
+      "source_candidate_artifact_sha256",
+      "outcome_snapshot_id",
+      "outcome_manifest_sha256",
+      "outcome_artifact_set_sha256",
+      "candidate_id",
+      "feature_snapshot_id",
+      "candidate_manifest_sha256",
+      "candidate_artifact_sha256"
+    ],
+    "source_vintage_id_reuse_scope": {
+      "globally_unique_across_all_datasets": false,
+      "within_cohort_rule": "each source_vintage_id maps to exactly one issue_time_utc under the current issue-specific archive format; reject any cross-issue reuse"
+    },
+    "lineage_resolution_scope": "cohort-local; resolve every candidate/source/outcome/proof lineage through (issue_time_utc, source_vintage_id) and then the full label row key; never use a source_vintage_id-only map",
+    "v1_vintage_only_lineage_map_reused_as_is": false,
+    "rules": [
+      "Pin exactly one v3 candidate manifest, artifact, and feature_snapshot_id for each issue_time_utc in this cohort.",
+      "Reject duplicate (grid_id, issue_time_utc) rows, including duplicates associated with different snapshots or source vintages.",
+      "Verify candidate_id, feature_snapshot_id, issue_time_utc, source_vintage_id, and target interval against the v3 candidate manifest and artifact.",
+      "Resolve every label row only through the cohort-local (issue_time_utc, source_vintage_id) crosswalk; never resolve by source_vintage_id alone.",
+      "Each crosswalk entry pins both the original label-source candidate identity/hashes and the bound v3 candidate identity/hashes. The original candidate_manifest_sha256 and candidate_artifact_sha256 columns in each label row must equal the source_candidate_* pins for its (issue_time_utc, source_vintage_id) entry. Validate immutable label rows and proofs against their original source candidate/outcome lineage; bind them to v3 only through this separate issue-scoped crosswalk. Never replace or rewrite original candidate or outcome hashes inside settled-label/proof artifacts with v3 hashes.",
+      "Require a one-to-one mapping between each (issue_time_utc, source_vintage_id) crosswalk key and one candidate tuple (candidate_id, feature_snapshot_id, candidate_manifest_sha256, candidate_artifact_sha256), with the reverse mapping also unique.",
+      "For the current source archive format, reject any source_vintage_id that maps to more than one issue_time_utc in the same cohort: the pinned forecast manifest is issue-time-specific. Keep the composite lookup key throughout; a future reusable-vintage source format requires a new versioned source identity contract and verifier.",
+      "Do not select a candidate based on its labels or outcomes.",
+      "Keep the v1 label event definition and proof row key unchanged; this contract binds those labels to a v3 feature snapshot without changing label semantics."
+    ]
+  },
+  "label_and_proof_validation": {
+    "required_label_key_coverage": "exactly every candidate row, including data_status=insufficient_data, with no duplicate keys",
+    "target_window": "[issue_time_utc, issue_time_utc + 24h) in UTC",
+    "unknown_label_rule": "retain as null during validation; exclude from model fitting and evaluation; never convert to negative",
+    "positive_label_rule": "require the pinned trusted maturity proof and qualifying positive observation proof",
+    "negative_label_rule": "require provider maturity and a verified per-cell observation-opportunity proof for the full target window",
+    "label_availability_by_partition": {
+      "train": "label_available_at_utc <= train_end_exclusive_utc",
+      "calibration": "label_available_at_utc <= validation_start_utc",
+      "validation": "label_available_at_utc <= test_start_utc",
+      "test": "require matured labels before final evaluation; require and persist test_label_evaluation_as_of_utc at or after test_end_exclusive_utc, bound to a trusted evaluation result and verifier run; never use test labels for fitting or selection"
+    },
+    "late_label_behavior": "exclude and count a label not available by its partition cutoff; never treat it as negative and do not include this exclusion in the target-window purge hash",
+    "proof_keys": [
+      "grid_id",
+      "issue_time_utc",
+      "source_vintage_id"
+    ],
+    "outcome_lineage_index_key": [
+      "issue_time_utc",
+      "source_vintage_id"
+    ],
+    "proof_lineage_key": [
+      "grid_id",
+      "issue_time_utc",
+      "source_vintage_id",
+      "outcome_manifest_sha256"
+    ],
+    "validation_order": [
+      "Verify the v3 candidate manifest and feature artifact hashes, contract pins, row schema, candidate identity, snapshot identity, row-level target windows, and ready/insufficient_data semantics before using its source pins.",
+      "Reverify pinned source availability, source hashes, and Gold mapping with a trusted verifier; verify fire-history coverage status as complete or incomplete, and permit zero counts only for a verified complete full-region/window snapshot.",
+      "For a verified incomplete fire-history snapshot, retain its insufficient_data semantics and exclude those rows from fitting; do not infer zero counts.",
+      "Verify immutable settled-label bundle, its original label-source candidate and outcome artifacts, trusted maturity verifier, positive evidence, and negative observation-opportunity proofs before binding those rows to v3.",
+      "Check exact label coverage over all candidate row keys, then state-specific proof coverage for settled rows; unknown labels require no maturity, positive, or negative proof row.",
+      "For train, require label_available_at_utc <= train_end_exclusive_utc; for calibration and validation, require availability by their next frozen cutoff. Exclude and count late labels separately from target-window purge groups.",
+      "Only after all checks pass, retain rows with settled labels, data_status=ready or the permitted v3 7-day weather gap status, is_synthetic=false, and all non-imputable predictors finite; apply the separately pinned train-only imputer after issue-time partitioning, then keep only rows with all 26 finite predictors for fitting."
+    ]
+  },
+  "bundle_layout": {
+    "status": "design_only",
+    "bundle_root": "data/wildfire_refresh/operational_settled_labels_v3/<bundle_id>",
+    "immutable_after_publish": true,
+    "manifest_required_pins": [
+      "feature_contract_id",
+      "feature_contract_sha256",
+      "label_semantics_contract_id",
+      "label_semantics_contract_sha256",
+      "cohort_binding_contract_id",
+      "cohort_binding_contract_sha256",
+      "evaluation_policy_id",
+      "evaluation_policy_sha256",
+      "source_label_bundle_id",
+      "source_label_manifest_sha256",
+      "source_label_artifact_sha256_by_role",
+      "source_label_verifier_code_sha256",
+      "source_label_verifier_result_sha256"
+    ],
+    "artifacts": {
+      "candidate_label_crosswalk": "candidate_label_crosswalk.json",
+      "settled_labels": "settled_labels.parquet",
+      "maturity_proof_manifest": "maturity_proof_manifest.json",
+      "maturity_proofs": "maturity_proofs.parquet",
+      "opportunity_proofs": "opportunity_proofs.parquet",
+      "positive_proofs": "positive_proofs.parquet"
+    },
+    "crosswalk_entry_fields": [
+      "issue_time_utc",
+      "source_vintage_id",
+      "source_candidate_id",
+      "source_candidate_manifest_sha256",
+      "source_candidate_artifact_sha256",
+      "outcome_snapshot_id",
+      "outcome_manifest_sha256",
+      "outcome_artifact_set_sha256",
+      "candidate_id",
+      "feature_snapshot_id",
+      "candidate_manifest_sha256",
+      "candidate_artifact_sha256"
+    ],
+    "crosswalk_entry_order": "ascending issue_time_utc then source_vintage_id; duplicate keys or duplicate v3 candidate tuples reject the bundle",
+    "settled_label_and_proof_rows": "retain the v1 label/proof row schemas and original lineage hashes; use (grid_id, issue_time_utc, source_vintage_id) to resolve the crosswalk and proof rows",
+    "source_label_artifact_roles": [
+      "settled_labels",
+      "maturity_proof_manifest",
+      "maturity_proofs",
+      "opportunity_proofs",
+      "positive_proofs"
+    ],
+    "source_label_copy_rule": "if original v1 label/proof artifacts are copied into this immutable v3 binding bundle, verify byte-identical SHA-256 values against the pinned original bundle before parsing; never rewrite row lineage columns",
+    "source_label_pin_scope": "pin the original v1 source bundle ID, manifest SHA-256, and exact SHA-256 by artifact role for the settled-label artifact, proof manifest, maturity proofs, opportunity proofs, and positive proofs; copied artifact hashes must match these original pins",
+    "source_verifier_result_bindings": [
+      "issue_time_utc",
+      "feature_contract_id",
+      "feature_contract_sha256",
+      "candidate_manifest_sha256",
+      "candidate_artifact_sha256",
+      "all_component_manifest_and_artifact_sha256_values",
+      "gold_grid_mapping_sha256",
+      "availability_evidence_hashes",
+      "fire_history_completeness_evidence_hash"
+    ],
+    "settlement_verifier_result_bindings": [
+      "source_label_bundle_id",
+      "source_label_manifest_sha256",
+      "source_label_artifact_sha256_by_role",
+      "issue_time_utc_and_source_vintage_id_to_source_candidate_and_outcome_hash_mapping",
+      "label_semantics_contract_sha256",
+      "maturity_and_opportunity_proof_hashes"
+    ],
+    "verifier_result_assertions": [
+      "writes_performed=false",
+      "provider_requests_performed=false",
+      "training_invoked=false",
+      "scoring_invoked=false"
+    ],
+    "split_purge_verifier_result_bindings": [
+      "verifier_id",
+      "verifier_code_sha256",
+      "result_sha256",
+      "feature_contract_id",
+      "feature_contract_sha256",
+      "evaluation_policy_sha256",
+      "cohort_binding_contract_sha256",
+      "complete_candidate_issue_inventory_sha256",
+      "split_cutoffs_utc",
+      "issue_time_partition_membership_sha256",
+      "purge_result_sha256",
+      "partition_issue_group_counts"
+    ],
+    "candidate_inventory_receipt_bindings": [
+      "verifier_id",
+      "verifier_code_sha256",
+      "result_sha256",
+      "candidate_root",
+      "candidate_issue_groups",
+      "candidate_issue_inventory_sha256",
+      "candidate_manifest_sha256_values",
+      "candidate_artifact_sha256_values",
+      "candidate_bundle_count",
+      "candidate_row_count",
+      "candidate_rows_verified",
+      "candidate_artifact_bytes_verified",
+      "manifest_bytes_read",
+      "complete_local_root_scan",
+      "manifest_authentication",
+      "source_evidence_reverified",
+      "writes_performed",
+      "provider_requests_performed",
+      "network_requests_performed"
+    ],
+    "candidate_inventory_receipt_semantics": "computed local self-consistency evidence only; issue-time groups bind source_vintage_id for row/crosswalk joins; receipt hash must be recomputed from full groups and reconciled to row/byte/hash summaries; it remains distinct from the split verifier's complete_candidate_issue_inventory_sha256 and cannot assert source or cohort completeness",
+    "crosswalk_source_vintage_reuse_rule": "reject repeated source_vintage_id values across different issue_time_utc values under the current issue-specific source archive format",
+    "no_latest_or_filename_inference": true
+  },
+  "evaluation_policy_alignment": {
+    "policy_id": "operational_wildfire_evaluation_policy_v3",
+    "policy_status_required_for_training": "approved_active",
+    "calibration_and_validation_must_be_disjoint": true,
+    "calibration_period": "a predeclared chronological subperiod within the SRS-03 validation year 2024; freeze its boundary before any candidate/model comparison",
+    "validation_period": "the later, non-overlapping part of 2024; model and threshold selection only",
+    "test_period": "2025, opened only after model and threshold selection are frozen",
+    "feature_ablation_rule": "trailing-only and forecast-only comparisons require separate versioned feature_contract_id/hash values; the combined 26-predictor contract remains the primary candidate and must not silently train predictor subsets under its ID",
+    "lineage_scope": "(issue_time_utc, source_vintage_id) throughout candidate binding, outcome/proof validation, chronological split metadata, and holdout registry identity",
+    "missing_predictor_rule": "Only the three observed 7-day weather aggregates may be imputed by the separately pinned train-only imputer after chronological issue-time partitioning and trusted label/proof checks. Candidate artifacts remain immutable and insufficient_data; all other missing predictors exclude the row."
+  },
+  "trusted_verifiers": {
+    "source_asof_and_completeness_verifier": {
+      "verifier_id": null,
+      "code_path": null,
+      "code_sha256": null,
+      "activation": "blocked_until_independently_reviewed_local_verifier_is_implemented_and_pinned"
+    },
+    "settled_label_verifier": {
+      "verifier_id": null,
+      "code_path": null,
+      "code_sha256": null,
+      "activation": "blocked_until_issue_scoped_outcome_and_proof_lineage_is_independently_verified"
+    },
+    "candidate_issue_inventory_verifier": {
+      "verifier_id": "wildfire_combined_v3_local_candidate_inventory_reader",
+      "code_path": "wildfire_combined_v3_candidate_inventory.py",
+      "code_sha256": "0637329454b78b50860bf7dc7d7ac882f359cc789386f454bc207389483f3200",
+      "activation": "blocked_until_independently_reviewed_and_bound_to_source_completeness_verification"
+    },
+    "chronological_split_and_target_purge_verifier": {
+      "verifier_id": "wildfire_combined_v3_split_purge_verifier",
+      "code_path": "wildfire_combined_v3_split_purge.py",
+      "code_sha256": null,
+      "activation": "blocked_until_independently_reviewed_with_local_inventory_binding_and_real_bundle_evidence"
+    },
+    "pin_authority": "this cohort-binding contract is authoritative; the v3 evaluation policy may reference these pins but must not define conflicting verifier IDs, paths, or hashes",
+    "verifier_side_effects": "offline and read-only; verifier result must bind the exact bundle/source hashes and assert writes_performed=false and provider_requests_performed=false"
+  },
+  "split_and_purge_hashes": {
+    "issue_time_partition_membership": {
+      "algorithm": "sha256_domain_separated_v1",
+      "domain_separator": "wildfire-combined-v3-issue-split-membership-v1\n",
+      "payload_fields": [
+        "feature_contract_id",
+        "feature_contract_sha256",
+        "assignments"
+      ],
+      "assignment_fields": [
+        "issue_time_utc",
+        "feature_snapshot_id",
+        "partition"
+      ],
+      "partition_values": [
+        "train",
+        "calibration",
+        "validation",
+        "test",
+        "purged"
+      ],
+      "timestamp_precision_rule": "Reject any issue_time_utc with non-zero fractional seconds before hashing; do not round timestamps.",
+      "assignment_order": "ascending issue_time_utc; one assignment per candidate issue time, including purged issue times",
+      "canonicalization": "Encode canonical UTC-Z timestamps at whole-second precision. Construct the payload as a JSON object. Sort object keys lexicographically, serialize UTF-8 with ensure_ascii=false, separators (comma, colon), and reject NaN/Infinity. Prefix the domain separator bytes before SHA-256. Emit lowercase 64-character hex.",
+      "omitted_or_duplicate_issue_assignment": "reject the cohort"
+    },
+    "purge_result": {
+      "algorithm": "sha256_domain_separated_v1",
+      "domain_separator": "wildfire-combined-v3-target-window-purge-v1\n",
+      "payload_fields": [
+        "feature_contract_id",
+        "feature_contract_sha256",
+        "split_cutoffs_utc",
+        "purged_issue_groups"
+      ],
+      "purged_issue_group_fields": [
+        "issue_time_utc",
+        "feature_snapshot_id",
+        "target_start_utc",
+        "target_end_exclusive_utc",
+        "purge_reason_code"
+      ],
+      "group_order": "ascending issue_time_utc",
+      "timestamp_precision_rule": "Reject issue, cutoff, target-start, or target-end timestamps with non-zero fractional seconds before hashing; do not round timestamps.",
+      "canonicalization": "Encode timestamps as canonical UTC-Z whole seconds. Sort object keys lexicographically, serialize UTF-8 with ensure_ascii=false, separators (comma, colon), and reject NaN/Infinity. Prefix the domain separator bytes before SHA-256. Hash an empty purged_issue_groups array when no issue group is purged. Emit lowercase 64-character hex."
+    }
+  },
+  "split_purge_verification_rules": {
+    "cutoff_keys": [
+      "train_start_utc",
+      "train_end_exclusive_utc",
+      "calibration_start_utc",
+      "validation_start_utc",
+      "test_start_utc",
+      "test_end_exclusive_utc"
+    ],
+    "cutoff_order": "train_start < train_end_exclusive = calibration_start < validation_start < test_start < test_end_exclusive; all periods are half-open and contiguous",
+    "inventory_unit": "exactly one unique issue_time_utc and feature_snapshot_id per locally inventoried candidate issue group, before label or model eligibility filtering; local root enumeration is not cohort completeness, and the approved source verifier must bind the complete expected issue inventory to candidate manifest and artifact hashes",
+    "target_window": "[issue_time_utc, issue_time_utc + 24h); reject any other target interval",
+    "purge_scope": "mark an issue group purged when its target window crosses a partition cutoff; label maturity and row eligibility exclusions are separate verified filters and must not be represented as target-window purge reasons",
+    "purge_reason_code_values": [
+      "target_window_crosses_train_to_calibration",
+      "target_window_crosses_calibration_to_validation",
+      "target_window_crosses_validation_to_test"
+    ],
+    "purge_reconciliation": "exactly one purge-result group for each assignment partition=purged, and no purge-result group for any other assignment",
+    "purge_reason_code_order": "when several exclusion reasons apply, target-window crossing is the only reason represented in this target-window purge result; label maturity and support exclusions use separate verifier results",
+    "minimum_issue_groups_per_partition": "use the approved evaluation policy value after target-window purging; fail closed when any partition is below minimum",
+    "non_overlap": "purge boundary-crossing target windows so target windows in adjacent partitions do not overlap",
+    "candidate_issue_inventory_hash": {
+      "domain_separator": "wildfire-combined-v3-candidate-issue-inventory-v1\n",
+      "fields": [
+        "issue_time_utc",
+        "feature_snapshot_id",
+        "candidate_manifest_sha256",
+        "candidate_artifact_sha256"
+      ],
+      "order": "ascending issue_time_utc",
+      "canonicalization": "canonical UTC-Z whole seconds; sorted JSON keys; UTF-8; compact separators; reject NaN/Infinity"
+    },
+    "verifier_result_hash": {
+      "domain_separator": "wildfire-combined-v3-split-purge-result-v1\n",
+      "payload": "all verifier result fields except result_sha256",
+      "canonicalization": "sorted JSON keys; UTF-8; compact separators; reject NaN/Infinity"
+    },
+    "result_status": "computed means the deterministic hashes were recomputed from supplied inventory; verified may be asserted only by the approved source inventory verifier after completeness and artifact bindings pass"
+  },
+  "candidate_label_crosswalk_adapter": {
+    "status": "structural_binding_only",
+    "verifier_id": "wildfire_combined_v3_candidate_label_crosswalk_validator",
+    "code_path": "wildfire_combined_v3_candidate_label_crosswalk.py",
+    "code_sha256": "a25a317513956a71991fed244f69851c212a494012e1ba5be6ca6c62329e5bca",
+    "activation": "blocked_until_source_and_settled_label_verifiers_are_reviewed_and_pinned",
+    "result_status": "computed_only",
+    "crosswalk_artifact_payload": {
+      "schema_version": 1,
+      "maximum_bytes": 4194304,
+      "required_fields": [
+        "schema_version",
+        "entries"
+      ],
+      "entries_field": "candidate_label_crosswalk.crosswalk_entry_fields",
+      "entry_order": "ascending issue_time_utc then source_vintage_id",
+      "duplicate_json_keys": "reject"
+    },
+    "crosswalk_hash": {
+      "domain_separator": "wildfire-combined-v3-candidate-label-crosswalk-v1\n",
+      "payload": "normalized entries in the contract-defined order",
+      "canonicalization": "sorted JSON keys; UTF-8; compact separators; reject NaN/Infinity"
+    },
+    "result_bindings": [
+      "verifier_id",
+      "verifier_code_sha256",
+      "result_sha256",
+      "cohort_binding_contract_sha256",
+      "crosswalk_artifact_sha256",
+      "crosswalk_manifest_binding_validated",
+      "candidate_inventory_result_sha256",
+      "candidate_issue_inventory_sha256",
+      "candidate_label_crosswalk_sha256",
+      "crosswalk_entry_count"
+    ],
+    "proves": [
+      "crosswalk artifact bytes match the supplied expected SHA-256",
+      "crosswalk keys and order are structurally valid",
+      "each crosswalk candidate tuple matches a local candidate manifest/artifact and source vintage"
+    ],
+    "does_not_prove": [
+      "source authenticity or source as-of/completeness",
+      "expected cohort completeness outside the local candidate root",
+      "label row coverage or label semantics",
+      "provider maturity, positive observation, or negative opportunity proofs"
+    ],
+    "training_allowed": false,
+    "scoring_allowed": false
+  },
+  "training_gate": {
+    "trainer_integration_status": "not_implemented",
+    "imputer_fit_activation_rule": "allow fit/apply only after a reviewed candidate-label adapter invokes and validates pinned source and settled-label verifier receipts; caller-supplied status strings and hash-shaped values alone are insufficient",
+    "minimum_class_support_and_issue_time_support_required": true,
+    "evaluation_policy_must_be_separately_approved": true,
+    "holdout_identity_must_include": [
+      "issue_time_utc_to_feature_snapshot_id_mapping",
+      "candidate_manifest_sha256",
+      "candidate_artifact_sha256",
+      "outcome_manifest_sha256",
+      "outcome_artifact_set_sha256",
+      "settled_label_manifest_sha256",
+      "proof_artifact_hashes",
+      "evaluation_policy_sha256",
+      "frozen_chronological_split_cutoffs_utc",
+      "canonical_issue_time_to_partition_membership_sha256",
+      "purge_result_sha256",
+      "threshold_policy_id",
+      "threshold_policy_sha256",
+      "code_revision_and_dirty_tree_sha256",
+      "trainer_and_adapter_code_file_sha256_by_path",
+      "dependency_snapshot_sha256",
+      "random_seed",
+      "model_parameters_by_candidate",
+      "training_row_order_sha256",
+      "weather_imputer_artifact_sha256",
+      "weather_imputer_fit_partition",
+      "weather_imputer_fit_row_keys_sha256",
+      "weather_imputer_support_and_strategy_by_feature",
+      "weather_imputer_code_sha256",
+      "post_imputation_model_matrix_sha256",
+      "imputed_row_counts_by_feature",
+      "trusted_input_bindings_sha256",
+      "weather_imputer_fit_period_utc",
+      "weather_imputer_issue_time_partition_membership_sha256",
+      "weather_imputer_purge_result_sha256",
+      "local_candidate_issue_inventory_sha256",
+      "local_candidate_inventory_result_sha256",
+      "candidate_inventory_verifier_code_sha256",
+      "complete_candidate_issue_inventory_sha256",
+      "split_purge_verifier_result_sha256",
+      "label_evaluation_as_of_utc",
+      "split_purge_result_status"
+    ],
+    "runtime_metadata_values_must_be_persisted_not_only_hashed": [
+      "python_version",
+      "installed_distribution_versions",
+      "system_platform",
+      "os_build",
+      "machine_architecture",
+      "blas_openmp_runtime_versions",
+      "worker_thread_settings",
+      "cpu_count"
+    ],
+    "blocked_until_real_verified_bundles_and_trusted_verifiers_exist": true
+  },
+  "limitations": [
+    "This design contract does not verify data, create labels, build feature rows, train or score a model, or authorize operational use.",
+    "The computed crosswalk adapter binds identities only; it does not validate label rows/proof artifacts or source receipts and cannot activate the training gate.",
+    "The v3 weather imputer does not execute source or settled-label verifiers; caller-supplied status strings and hash-shaped values are insufficient without a reviewed candidate-label adapter validating their receipts.",
+    "The current v1 label-bundle loader and trainer cannot consume v3 candidates without a dedicated candidate-label adapter.",
+    "Current local inputs do not satisfy the v3 source, maturity, opportunity, candidate, or class-support requirements."
+  ]
+}

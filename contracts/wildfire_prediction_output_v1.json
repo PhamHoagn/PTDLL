@@ -1,0 +1,351 @@
+{
+  "schema_version": 1,
+  "contract_id": "wildfire_prediction_output_v1",
+  "status": "design_only",
+  "purpose": "Immutable, lineage-pinned output contract for prospective 24-hour wildfire hotspot-detection forecasts.",
+  "semantics": {
+    "event": "FIRMS hotspot detection on an eligible forest grid cell during the target window",
+    "not_a_claim_of": [
+      "confirmed fire",
+      "fire ignition",
+      "fire perimeter"
+    ],
+    "timezone": "UTC",
+    "source_asof_status_values": [
+      "collector_receipt_before_issue_provider_publication_unverified_host_clock_unattested",
+      "provider_publication_time_verified",
+      "contemporaneous_capture_with_attested_utc_clock",
+      "retrospective_assumed"
+    ],
+    "historical_replay_asof_rule": "use retrospective_assumed unless exact-vintage provider publication is verified or contemporaneous capture by issue time has an attested UTC clock",
+    "source_asof_run_qualification": {
+      "prospective_forecast_allowed_statuses": [
+        "provider_publication_time_verified",
+        "contemporaneous_capture_with_attested_utc_clock"
+      ],
+      "operational_approved_allowed_statuses": [
+        "provider_publication_time_verified",
+        "contemporaneous_capture_with_attested_utc_clock"
+      ],
+      "prospective_forecast_allowed_deployment_scopes": [
+        "research_only",
+        "operational_approved"
+      ],
+      "historical_replay_allowed_deployment_scopes": [
+        "research_only"
+      ],
+      "historical_replay_allowed_statuses": [
+        "provider_publication_time_verified",
+        "contemporaneous_capture_with_attested_utc_clock",
+        "retrospective_assumed",
+        "collector_receipt_before_issue_provider_publication_unverified_host_clock_unattested"
+      ],
+      "unverified_receipt_scope": "historical_replay with research_only deployment only; never served or described as a current forecast",
+      "serving_rule": "serving_status=served requires prospective_forecast and operational_approved; historical_replay or research_only must remain not_served"
+    },
+    "target_window": {
+      "start_inclusive": "issue_time_utc",
+      "end_exclusive": "valid_end_utc",
+      "duration_hours": 24
+    },
+    "feature_contract_id": "wildfire_operational_forecast_24h_v3_combined",
+    "run_mode_values": [
+      "prospective_forecast",
+      "historical_replay"
+    ],
+    "historical_replay_rule": "replay output must show its historical issue time and replay mode; never present it as current",
+    "feature_semantics_status": "resolved",
+    "feature_contract_implementation_status": "pending",
+    "feature_contract_sha256": "78cb662bf3ea5dc21298efa3691b7cc4d5be38df3f5903a927e3995033fb4cce"
+  },
+  "run_identity": {
+    "field": "forecast_run_id",
+    "derivation": "sha256 of canonical JSON containing candidate manifest and artifact hashes, model manifest and artifact hashes, evaluation policy hash, risk-threshold policy ID and hash, run_mode, scoring code version and content hash, and this output contract version",
+    "canonicalization": "UTF-8 JSON with sorted object keys, compact separators, normalized lowercase SHA-256 hex strings, and no non-finite numbers",
+    "same_identity_same_content": "idempotent_no_op",
+    "same_identity_different_content": "conflict_fail_closed",
+    "overwrite_existing_run": false
+  },
+  "run_record": {
+    "fields": {
+      "forecast_run_id": "string",
+      "issue_time_utc": "UTC timestamp",
+      "valid_end_utc": "UTC timestamp exactly 24 hours after issue_time_utc",
+      "revision": "positive integer; each distinct approved publication is immutable",
+      "run_mode": "prospective_forecast or historical_replay",
+      "model_version": "verified model run identifier",
+      "feature_version": "feature contract identifier and version",
+      "snapshot_id": "candidate/source snapshot identifier",
+      "source_vintage_id": "forecast source vintage identifier",
+      "grid_version": "pinned grid geometry and eligibility version",
+      "run_status": "execution/publication lifecycle value defined below",
+      "deployment_scope": "research_only or operational_approved; separate from run_status",
+      "serving_status": "not_served or served; separate from publication and approval",
+      "source_asof_status": "one of semantics.source_asof_status_values",
+      "risk_threshold_policy": "validated threshold policy ID, hash, values, method, support, and evaluation generation",
+      "expected_cell_count": "non-negative integer",
+      "scored_cell_count": "non-negative integer",
+      "insufficient_cell_count": "non-negative integer",
+      "started_at_utc": "UTC timestamp",
+      "published_at_utc": "UTC timestamp or null until publication",
+      "error_code": "stable code or null",
+      "lineage": "verified content hashes and contract identifiers for all inputs and code"
+    },
+    "required_field_names": [
+      "forecast_run_id",
+      "issue_time_utc",
+      "valid_end_utc",
+      "revision",
+      "run_mode",
+      "model_version",
+      "feature_version",
+      "snapshot_id",
+      "source_vintage_id",
+      "grid_version",
+      "run_status",
+      "deployment_scope",
+      "serving_status",
+      "source_asof_status",
+      "risk_threshold_policy",
+      "expected_cell_count",
+      "scored_cell_count",
+      "insufficient_cell_count",
+      "started_at_utc",
+      "published_at_utc",
+      "error_code",
+      "lineage"
+    ],
+    "field_type_names": {
+      "forecast_run_id": "string",
+      "issue_time_utc": "date-time-utc",
+      "valid_end_utc": "date-time-utc",
+      "revision": "positive-integer",
+      "run_mode": "prospective_forecast-or-historical_replay",
+      "model_version": "string",
+      "feature_version": "string",
+      "snapshot_id": "string",
+      "source_vintage_id": "string",
+      "grid_version": "string",
+      "run_status": "blocked-running-failed-published",
+      "deployment_scope": "research_only-or-operational_approved",
+      "serving_status": "not_served-or-served",
+      "source_asof_status": "declared-enum-from-semantics",
+      "risk_threshold_policy": "object-with-validated-policy-pins",
+      "expected_cell_count": "non-negative-integer",
+      "scored_cell_count": "non-negative-integer",
+      "insufficient_cell_count": "non-negative-integer",
+      "started_at_utc": "date-time-utc",
+      "published_at_utc": "date-time-utc-or-null",
+      "error_code": "string-or-null",
+      "lineage": "object-with-required-pins"
+    },
+    "run_status_values": [
+      "blocked",
+      "running",
+      "failed",
+      "published"
+    ],
+    "deployment_scope_values": [
+      "research_only",
+      "operational_approved"
+    ],
+    "serving_status_values": [
+      "not_served",
+      "served"
+    ],
+    "revision_rule": {
+      "unique_scope": [
+        "issue_time_utc",
+        "grid_version",
+        "source_vintage_id"
+      ],
+      "unique_constraint": [
+        "issue_time_utc",
+        "revision"
+      ],
+      "allocation": "atomically assign the next positive integer when a distinct content-addressed run is published; identical input identity is a no-op",
+      "catalog_id": "wildfire_forecast_revision_catalog_v1",
+      "catalog_implementation_status": "not_implemented"
+    },
+    "completed_count_invariant": "expected_cell_count = scored_cell_count + insufficient_cell_count",
+    "publishable_run_status": "published"
+  },
+  "expected_cell_universe": {
+    "source": "the pinned Gold grid artifact for the declared grid_version",
+    "eligibility_rule": "exactly the eligible forest-cell set declared by the pinned Gold manifest and forest-fraction threshold",
+    "required_lineage": [
+      "gold_run_id",
+      "gold_manifest_sha256",
+      "gold_grid_sha256",
+      "grid_version",
+      "forest_threshold",
+      "geometry_crs"
+    ],
+    "reconciliation": "published rows must contain every expected eligible grid_id exactly once and no other grid_id",
+    "missing_input_behavior": "emit one insufficient_data row with a reason_code for each expected cell whose required inputs are missing or not ready",
+    "global_integrity_failure_behavior": "schema or source-integrity failure blocks publication of the entire run",
+    "expected_cell_count_minimum": 1
+  },
+  "risk_threshold_policy": {
+    "required_for_risk_level": true,
+    "source_contract_id": "wildfire_risk_threshold_policy_v1",
+    "source_path": "contracts/wildfire_risk_threshold_policy_v1.json",
+    "must_match_evaluation_policy_id_and_sha256": true,
+    "required_policy_fields": [
+      "evaluation_generation_id",
+      "selection_method",
+      "high_threshold",
+      "medium_threshold",
+      "boundary_rule",
+      "support_summary"
+    ],
+    "values_rule": "run record and manifest copy exact values from the active, validated threshold policy file",
+    "current_implementation_status": "not_implemented"
+  },
+  "cell_record": {
+    "grain": "one row for every expected eligible grid cell in one forecast run",
+    "key": [
+      "forecast_run_id",
+      "grid_version",
+      "grid_id"
+    ],
+    "fields": {
+      "forecast_run_id": "string",
+      "grid_version": "string",
+      "grid_id": "string",
+      "issue_time_utc": "UTC timestamp",
+      "valid_end_utc": "UTC timestamp",
+      "source_vintage_id": "string",
+      "risk_score": "finite probability in [0,1], nullable only when data_status is insufficient_data",
+      "risk_level": "low, medium, high, or null when data_status is insufficient_data; thresholds pinned by the validated risk-threshold policy tied to the evaluation generation",
+      "data_status": "scored or insufficient_data",
+      "reason_code": "required for insufficient_data; null for scored",
+      "model_version": "verified model run identifier",
+      "feature_version": "feature contract identifier and version",
+      "snapshot_id": "candidate/source snapshot identifier",
+      "feature_row_hash": "SHA-256 of canonicalized, ordered feature values and availability metadata",
+      "principal_features": "values for the user-visible predictors declared by the pinned feature contract",
+      "geometry": "eligible cell geometry from the pinned grid version"
+    },
+    "required_field_names": [
+      "forecast_run_id",
+      "grid_version",
+      "grid_id",
+      "issue_time_utc",
+      "valid_end_utc",
+      "source_vintage_id",
+      "risk_score",
+      "risk_level",
+      "data_status",
+      "reason_code",
+      "model_version",
+      "feature_version",
+      "snapshot_id",
+      "feature_row_hash",
+      "principal_features",
+      "geometry"
+    ],
+    "field_type_names": {
+      "forecast_run_id": "string",
+      "grid_version": "string",
+      "grid_id": "string",
+      "issue_time_utc": "date-time-utc",
+      "valid_end_utc": "date-time-utc",
+      "source_vintage_id": "string",
+      "risk_score": "finite-number-0-through-1-or-null",
+      "risk_level": "low-medium-high-or-null",
+      "data_status": "scored-or-insufficient_data",
+      "reason_code": "non-empty-string-or-null",
+      "model_version": "string",
+      "feature_version": "string",
+      "snapshot_id": "string",
+      "feature_row_hash": "sha256-hex",
+      "principal_features": "object-from-pinned-feature-contract",
+      "geometry": "GeoJSON-geometry-EPSG-4326"
+    },
+    "state_invariants": {
+      "scored": "risk_score and risk_level are non-null; reason_code is null",
+      "insufficient_data": "risk_score and risk_level are null; reason_code is non-empty; never substitute zero or low risk",
+      "unknown_labels": "remain pending and are never mapped to negative labels"
+    }
+  },
+  "bundle": {
+    "canonical_artifacts": [
+      "forecast.parquet",
+      "forecast.geojson",
+      "forecast.csv",
+      "manifest.json"
+    ],
+    "manifest_must_pin": [
+      "forecast_run_id",
+      "all run_record fields",
+      "candidate manifest and artifact SHA-256 values",
+      "model manifest and complete artifact inventory SHA-256 values",
+      "feature and label contract IDs and hashes",
+      "evaluation policy ID and hash",
+      "scoring code version and output schema version",
+      "pinned expected-cell-universe lineage and eligibility parameters",
+      "risk-threshold policy ID, hash, selected values, method, and class support",
+      "run_mode and historical replay qualification",
+      "source freshness, coverage, and host-clock/as-of qualifications",
+      "row counts and each artifact path, byte count, and SHA-256"
+    ],
+    "cross_format_rule": "Parquet, GeoJSON, and CSV must represent the same cell keys, statuses, probabilities, and lineage metadata; numeric values retain original precision"
+  },
+  "field_mappings": {
+    "srs_issue_time": "issue_time_utc",
+    "srs_valid_end": "valid_end_utc",
+    "stored_probability": "risk_score in [0,1]",
+    "dashboard_probability_percent": "risk_score multiplied by 100",
+    "retrospective_api_compatibility": "none; prospective output requires a separately versioned route and must not reuse historical probability/risk_band labels"
+  },
+  "lineage_and_monitoring": {
+    "required_pins": [
+      "candidate manifest and all candidate artifact hashes",
+      "source archive, weather response, Gold manifest, Gold grid and geometry hashes",
+      "feature and label contract IDs and hashes",
+      "model manifest and complete model/preprocessing/calibration artifact hashes",
+      "evaluation policy and threshold hashes",
+      "scoring code content hash and configuration hash",
+      "host-clock and source-as-of qualification"
+    ],
+    "required_monitor_summary": [
+      "source lag and receipt times",
+      "ready, insufficient, quarantined and expected cell counts",
+      "run duration, failed stage and error code",
+      "freshness state"
+    ],
+    "degraded_rules": [
+      "source_lag_hours > 24",
+      "missing_cell_ratio > 0.10"
+    ],
+    "failed_rules": [
+      "schema_error",
+      "publish_error"
+    ],
+    "late_publish_rule": "if no publication within 60 minutes, expose delay and retain the previous published run"
+  },
+  "publication_rules": {
+    "staging": "write and validate a unique staging directory under the final output root",
+    "validation_before_publish": [
+      "verify all staged artifact sizes and SHA-256 values",
+      "verify unique cell keys and exact equality to the pinned expected eligible-cell universe",
+      "verify scored/insufficient state invariants and count invariant",
+      "verify all lineage pins against the preflight-approved inputs",
+      "check run_mode, deployment_scope, and source_asof_status against source_asof_run_qualification"
+    ],
+    "commit_boundary": "atomically rename the complete staging directory to a previously absent immutable forecast_run_id directory on the same volume",
+    "failed_run_behavior": "never expose a failed or partial run as published; preserve every prior published run",
+    "serving_behavior": "read only a fully verified run_status=published; serve only when deployment_scope=operational_approved and serving_status=served",
+    "research_scope_rule": "research_only output is an immutable historical/research artifact, cannot be represented as a current forecast or served, and requires a separate explicit research authorization gate not implemented by the prospective operational scorer",
+    "latest_pointer": "do not create or move a mutable latest pointer until a separately approved serving route exists"
+  },
+  "acceptance": {
+    "current_state": "not_implemented_and_not_evaluated",
+    "scoring_runtime_status": "not_implemented",
+    "bundle_writer_status": "not_implemented",
+    "serving_route_status": "not_implemented",
+    "this_contract_creates_scores": false,
+    "this_contract_authorizes_serving": false
+  }
+}

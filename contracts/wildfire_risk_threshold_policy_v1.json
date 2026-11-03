@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "contract_id": "wildfire_risk_threshold_policy_v1",
+  "policy_id": "wildfire_risk_threshold_policy_v1",
+  "policy_status": "draft_inactive",
+  "purpose": "Versioned, validation-derived cutoffs for converting prospective hotspot-detection probabilities into display risk levels.",
+  "evaluation_policy_id": "operational_wildfire_evaluation_policy_v1",
+  "evaluation_policy_sha256": "9d113a3a988ffd454ff7dc69c32393b80a56350122c110eae2a303ba144f4ece",
+  "evaluation_generation_id": null,
+  "selection_method": null,
+  "high_threshold": null,
+  "medium_threshold": null,
+  "boundary_rule": null,
+  "support_summary": null,
+  "acceptance": {
+    "status": "not_evaluated",
+    "thresholds_validation_selected": false,
+    "heldout_comparison_complete": false,
+    "operational_use_allowed": false
+  },
+  "rules": {
+    "threshold_order": "0 <= medium_threshold <= high_threshold <= 1",
+    "probabilities_are_not_fire_confirmations": true,
+    "threshold_selection_partition": "validation only; never tune on heldout test",
+    "threshold_change_behavior": "new policy hash and new immutable forecast revision",
+    "no_fabricated_cutoffs": true
+  }
+}
