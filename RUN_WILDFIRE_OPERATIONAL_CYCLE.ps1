@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [switch]$Execute,
+    [switch]$OfflineOnly,
     [switch]$DownloadViirs,
     [switch]$AutoTrain,
     [ValidateRange(1, 168)]
@@ -19,6 +20,9 @@ $temporaryRoot = Join-Path $projectRoot '.codex_runtime_tmp'
 
 if (($DownloadViirs -or $AutoTrain) -and -not $Execute) {
     throw 'DownloadViirs and AutoTrain require Execute.'
+}
+if ($OfflineOnly -and $DownloadViirs) {
+    throw 'OfflineOnly cannot be combined with DownloadViirs.'
 }
 
 $rootFull = [IO.Path]::GetFullPath($projectRoot).TrimEnd([IO.Path]::DirectorySeparatorChar)
@@ -56,6 +60,7 @@ $workerArguments = @(
     '--model-run-delay-hours', [string]$ModelRunDelayHours
 )
 if ($DownloadViirs) { $workerArguments += '--download-viirs' }
+if ($OfflineOnly) { $workerArguments += '--offline-only' }
 if ($AutoTrain) { $workerArguments += '--auto-train' }
 if ($Execute) { $workerArguments += '--execute' }
 

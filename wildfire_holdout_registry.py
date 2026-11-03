@@ -184,6 +184,29 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _sha256_file(path: Path) -> tuple[int, str]:
+    digest = hashlib.sha256()
+    byte_count = 0
+    try:
+        with path.open("rb") as stream:
+            before = os.fstat(stream.fileno())
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                byte_count += len(chunk)
+                digest.update(chunk)
+            after = os.fstat(stream.fileno())
+        current = path.stat()
+    except OSError as error:
+        raise HoldoutRegistryError("run_artifact_unavailable") from error
+    def signature(info: os.stat_result) -> tuple[int, int, int, int]:
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+    if (signature(before) != signature(after)
+            or signature(after) != signature(current)
+            or byte_count != before.st_size):
+        raise HoldoutRegistryError("run_artifact_changed_during_verification")
+    return byte_count, digest.hexdigest()
+
+
 def _is_sha256(value: Any) -> bool:
     return isinstance(value, str) and SHA256_RE.fullmatch(value) is not None
 
@@ -899,13 +922,12 @@ def _verify_run_artifacts(
             raise HoldoutRegistryError("run_artifact_symlink_rejected")
         try:
             resolved = path.resolve(strict=True)
-            data = resolved.read_bytes()
         except OSError as error:
             raise HoldoutRegistryError("run_artifact_unavailable") from error
         if not resolved.is_relative_to(run_dir) or not resolved.is_file():
             raise HoldoutRegistryError("run_artifact_path_invalid")
-        digest = _sha256_bytes(data)
-        if len(data) != record["bytes"] or digest != record["sha256"]:
+        byte_count, digest = _sha256_file(resolved)
+        if byte_count != record["bytes"] or digest != record["sha256"]:
             raise HoldoutRegistryError("run_artifact_hash_mismatch")
         checked_hashes[name] = digest
     if manifest.get("selection_lock_sha256") != checked_hashes[
@@ -992,7 +1014,8 @@ def complete_reservation(
     training_key: str,
     manifest_path: Path | str,
     model_root: Path | str,
-) -> dict[str, str]:
+    include_write_status: bool = False,
+) -> dict[str, Any]:
     """Append completion only after validating the published final manifest."""
     generation_id = _safe_id(generation_id, "generation_id")
     if not _is_sha256(training_key):
@@ -1021,8 +1044,13 @@ def complete_reservation(
             if (existing["manifest_relative_path"] == relative
                     and existing["manifest_sha256"] == manifest_sha):
                 connection.commit()
-                return {"status": "complete", "generation_id": generation_id,
-                        "manifest_sha256": manifest_sha}
+                result: dict[str, Any] = {
+                    "status": "complete", "generation_id": generation_id,
+                    "manifest_sha256": manifest_sha,
+                }
+                if include_write_status:
+                    result["writes_performed"] = False
+                return result
             raise HoldoutRegistryError("completion_conflict_review_required")
         connection.execute(
             "INSERT INTO registry_events "
@@ -1041,8 +1069,11 @@ def complete_reservation(
         raise HoldoutRegistryError("registry_completion_failed") from error
     finally:
         connection.close()
-    return {"status": "complete", "generation_id": generation_id,
-            "manifest_sha256": manifest_sha}
+    result = {"status": "complete", "generation_id": generation_id,
+              "manifest_sha256": manifest_sha}
+    if include_write_status:
+        result["writes_performed"] = True
+    return result
 
 
 def lookup_completed(

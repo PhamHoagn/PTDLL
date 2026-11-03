@@ -921,12 +921,16 @@ def _training_plan_summary(*, auto_train: bool = False) -> dict[str, Any]:
     contract_violation = provider_requests or writes or trainer_invoked
     plan_status = plan.get("status")
     status_valid = isinstance(plan_status, str) and plan_status in {
-        "blocked", "ready", "already_trained", "review_required"
+        "blocked", "ready", "already_trained", "review_required",
+        "reconciliation_available",
     }
     plan_training_ready = plan.get("training_ready")
+    reconciliation_required = plan.get("reconciliation_required")
     readiness_consistent = (
         isinstance(plan_training_ready, bool)
+        and isinstance(reconciliation_required, bool)
         and plan_training_ready == (plan_status in {"ready", "already_trained"})
+        and reconciliation_required == (plan_status == "reconciliation_available")
     ) if status_valid else False
     blockers = plan.get("blockers")
     contract_violation = contract_violation or (status_valid and not readiness_consistent)
@@ -936,6 +940,7 @@ def _training_plan_summary(*, auto_train: bool = False) -> dict[str, Any]:
             plan_status if status_valid else "unavailable"
         ),
         "planner_training_ready": plan_training_ready is True,
+        "reconciliation_required": reconciliation_required is True,
         "trainer_invoked": trainer_invoked,
         "provider_requests_performed": provider_requests,
         "writes_performed": writes,
@@ -953,8 +958,14 @@ def _training_plan_summary(*, auto_train: bool = False) -> dict[str, Any]:
         ),
     }
 
-    if (auto_train and result["status"] == "ready"
-            and result["planner_training_ready"] is True):
+    execute_training_step = (
+        result["status"] == "ready"
+        and result["planner_training_ready"] is True
+    ) or (
+        result["status"] == "reconciliation_available"
+        and result["reconciliation_required"] is True
+    )
+    if auto_train and execute_training_step:
         bundle_path = result.get("label_bundle_path")
         discovery = result.get("label_bundle_discovery")
         if (not isinstance(bundle_path, str)
@@ -1005,13 +1016,17 @@ def _training_plan_summary(*, auto_train: bool = False) -> dict[str, Any]:
         training_writes = getattr(training, "writes_performed", None)
         result_shape_valid = (
             isinstance(training_status, str)
-            and training_status in {"complete", "already_trained", "review_required"}
+            and training_status in {
+                "complete", "already_trained", "reservation_reconciled",
+                "review_required",
+            }
             and isinstance(training_invoked, bool)
             and isinstance(training_writes, bool)
             and (training_status != "complete" or (training_invoked and training_writes))
             and (training_status != "already_trained" or (
                 not training_invoked and not training_writes
             ))
+            and (training_status != "reservation_reconciled" or not training_invoked)
         )
         if not result_shape_valid:
             return {
@@ -1038,7 +1053,13 @@ def _training_plan_summary(*, auto_train: bool = False) -> dict[str, Any]:
         return {
             **result,
             "status": training_status,
-            "planner_training_ready": training_status in {"complete", "already_trained"},
+            "planner_training_ready": training_status in {
+                "complete", "already_trained", "reservation_reconciled",
+            },
+            "reconciliation_required": False,
+            "holdout_reservation_reconciled": (
+                training_status == "reservation_reconciled"
+            ),
             "trainer_invoked": training_invoked,
             "writes_performed": training_writes,
             "training_key": getattr(training, "training_key", None),
@@ -1073,11 +1094,13 @@ def _record_cycle_side_effects(activity: dict[str, bool] | None, *items: Any) ->
 
 def _run_cycle(args: argparse.Namespace, *, now_utc: datetime,
                activity: dict[str, bool] | None = None) -> dict[str, Any]:
+    offline_only = getattr(args, "offline_only", False) is True
+    provider_execute = bool(args.execute and not offline_only)
     issue_time_utc, run_time_utc = _scheduled_times(args, now_utc)
     due = _due_archives(now_utc)
     outcomes = []
     for archive_id, _cycle in due:
-        outcome = _outcome_stage(archive_id, execute=args.execute)
+        outcome = _outcome_stage(archive_id, execute=provider_execute)
         outcomes.append(outcome)
         _record_cycle_side_effects(activity, outcome)
     tried_evidence = {
@@ -1098,14 +1121,18 @@ def _run_cycle(args: argparse.Namespace, *, now_utc: datetime,
          })
         evidence.append(item)
         _record_cycle_side_effects(activity, item)
-    viirs = _viirs_stage(args, now_utc=now_utc, activity=activity)
+    viirs_args = argparse.Namespace(**vars(args))
+    viirs_args.execute = provider_execute
+    if offline_only:
+        viirs_args.download_viirs = False
+    viirs = _viirs_stage(viirs_args, now_utc=now_utc, activity=activity)
     _record_cycle_side_effects(activity, viirs)
     collect_args = argparse.Namespace(
         gold_run_id=args.gold_run_id,
         issue_time_utc=issue_time_utc,
         run_time_utc=run_time_utc,
         forecast_hours=args.forecast_hours,
-        execute=args.execute,
+        execute=provider_execute,
     )
     collection = _find_existing_collection(
         args.gold_run_id, issue_time_utc, run_time_utc, args.forecast_hours,
@@ -1114,6 +1141,9 @@ def _run_cycle(args: argparse.Namespace, *, now_utc: datetime,
     if collection is None:
         try:
             collection = pipeline.collect(collect_args)
+            if offline_only:
+                collection["status"] = "offline_only_provider_stage_skipped"
+                collection["provider_stage_skipped"] = True
         except Exception as error:
             collection = {
                 "status": "collection_stage_failed",
@@ -1174,7 +1204,12 @@ def _run_cycle(args: argparse.Namespace, *, now_utc: datetime,
         "cycle_id": "cycle_" + now_utc.strftime("%Y%m%dT%H%M%SZ") + "_" + uuid.uuid4().hex[:8],
         "created_at_utc": now_utc.isoformat(),
         "status": "dry_run" if not args.execute else overall_status,
-        "mode": "execute" if args.execute else "dry_run",
+        "mode": (
+            "offline_execute" if args.execute and offline_only
+            else "execute" if args.execute else "dry_run"
+        ),
+        "offline_only": offline_only,
+        "provider_calls_suppressed": offline_only,
         "outcomes_due": len(due),
         "outcomes": outcomes,
         "evidence_due": len(evidence_jobs),
@@ -1211,7 +1246,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--download-viirs", action="store_true",
                         help="download raw VIIRS granules for due vintages; requires NASA_EARTHDATA_DOWNLOAD_TOKEN")
     parser.add_argument("--auto-train", action="store_true",
-                        help="fit only when the latest settled-label bundle passes the trainer preflight; requires --execute")
+                        help="with --execute, fit a ready settled-label bundle or reconcile a verified published run's holdout reservation")
+    parser.add_argument("--offline-only", action="store_true",
+                        help="suppress provider-backed outcome, weather, and VIIRS stages; with --execute, process only local artifacts and save a local cycle audit")
     parser.add_argument("--viirs-max-total-bytes", type=int,
                         default=viirs_archiver.DEFAULT_MAX_TOTAL_BYTES,
                         help="maximum raw VIIRS bytes per source vintage (default: 10 GiB)")
@@ -1253,6 +1290,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.download_viirs and not args.execute:
             raise ValueError("download_viirs_requires_execute")
+        if args.download_viirs and args.offline_only:
+            raise ValueError("download_viirs_conflicts_with_offline_only")
         if args.auto_train and not args.execute:
             raise ValueError("auto_train_requires_execute")
         now_utc = datetime.now(UTC)

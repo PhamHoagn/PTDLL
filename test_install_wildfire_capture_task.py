@@ -25,11 +25,10 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _run_installer(*arguments: str) -> subprocess.CompletedProcess[str]:
+def _run_installer(temp_root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     environment = os.environ.copy()
-    temporary_root = ROOT / ".codex_runtime_tmp"
-    environment["TEMP"] = str(temporary_root)
-    environment["TMP"] = str(temporary_root)
+    environment["TEMP"] = str(temp_root)
+    environment["TMP"] = str(temp_root)
     return subprocess.run(
         [
             POWERSHELL,
@@ -50,24 +49,25 @@ def _run_installer(*arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_capture_task_installer_defaults_to_offline_plan():
-    result = _run_installer()
+def test_capture_task_installer_defaults_to_offline_plan(tmp_path):
+    result = _run_installer(tmp_path)
 
     assert result.returncode == 0
     assert "Plan only. No provider request or task registration is performed." in result.stdout
     assert "Registered task" not in result.stdout
 
 
-def test_execute_without_install_does_not_contact_providers_or_register_task():
-    result = _run_installer("-Execute")
+def test_execute_without_install_does_not_contact_providers_or_register_task(tmp_path):
+    result = _run_installer(tmp_path, "-Execute")
 
     assert result.returncode == 0
     assert "Plan only. No provider request or task registration is performed." in result.stdout
     assert "Registered task" not in result.stdout
 
 
-def test_capture_task_install_requires_explicit_execute():
+def test_capture_task_install_requires_explicit_execute(tmp_path):
     result = _run_installer(
+        tmp_path,
         "-Install",
         "-IntervalHours",
         "6",

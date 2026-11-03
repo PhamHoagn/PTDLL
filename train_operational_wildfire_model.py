@@ -78,6 +78,8 @@ HOLDOUT_REGISTRY_PATH = (
 )
 MAX_LABEL_BUNDLE_SCAN = 512
 MAX_LABEL_MANIFEST_BYTES = 512 * 1024
+MAX_COMPLETED_RUN_MANIFEST_BYTES = 1024 * 1024
+MAX_COMPLETED_RUN_METADATA_BYTES = 4 * 1024 * 1024
 KEYS = ("grid_id", "issue_time_utc", "source_vintage_id")
 UTC = timezone.utc
 SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
@@ -167,10 +169,37 @@ def _safe_id(value: Any, field: str) -> str:
     return value
 
 
-def _read_json(path: Path, code: str) -> dict[str, Any]:
+def _is_schema_v1(value: Any) -> bool:
+    """Require an integer schema marker; bool must not compare equal to 1."""
+    return type(value) is int and value == 1
+
+
+def _json_object_without_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject ambiguous objects before trusted artifact fields are interpreted."""
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("json_duplicate_key")
+        value[key] = item
+    return value
+
+
+def _read_json(
+    path: Path, code: str, *, max_bytes: int | None = None,
+) -> dict[str, Any]:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        if max_bytes is None:
+            raw = path.read_bytes()
+        else:
+            with path.open("rb") as stream:
+                raw = stream.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise ValueError(code)
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_json_object_without_duplicate_keys,
+        )
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as error:
         raise ValueError(code) from error
     if not isinstance(value, dict):
         raise ValueError(code)
@@ -337,6 +366,18 @@ def _validate_policy(policy: dict[str, Any], project_root: Path = ROOT) -> None:
             or support.get("training_negatives_must_be_at_least_training_positives") is not True):
         raise ValueError("evaluation_policy_class_support_not_configured_or_invalid")
     training = policy.get("training")
+    deployment_status = (
+        training.get("deployment_status") if isinstance(training, dict) else None
+    )
+    operational_use_allowed = (
+        training.get("operational_use_allowed") if isinstance(training, dict) else None
+    )
+    deployment_policy_pair_valid = (
+        (deployment_status == "research_only_not_deployment_ready"
+         and operational_use_allowed is False)
+        or (deployment_status == "approved_for_operational_use"
+            and operational_use_allowed is True)
+    )
     if (not isinstance(training, dict)
             or set(training) != {
                 "model_candidates", "random_seed", "selection_metric",
@@ -350,9 +391,7 @@ def _validate_policy(policy: dict[str, Any], project_root: Path = ROOT) -> None:
             or training.get("selection_metric") != "validation_average_precision"
             or training.get("probability_calibration") != "sigmoid_on_calibration_partition"
             or training.get("unknown_label_policy") != "exclude_and_record_count"
-            or training.get("deployment_status")
-               != "research_only_not_deployment_ready"
-            or training.get("operational_use_allowed") is not False):
+            or not deployment_policy_pair_valid):
         raise ValueError("evaluation_policy_training_invalid")
     verifier = policy.get("trusted_settlement_verifier")
     if (not isinstance(verifier, dict)
@@ -649,8 +688,17 @@ def _completed_run_blocker(
         manifest_path = _confined(
             resolved_run, resolved_run / "manifest.json", "completed_run_manifest"
         )
-        manifest = _read_json(manifest_path, "completed_run_manifest_invalid")
-        if (manifest.get("schema_version") != 1
+        manifest = _read_json(
+            manifest_path, "completed_run_manifest_invalid",
+            max_bytes=MAX_COMPLETED_RUN_MANIFEST_BYTES,
+        )
+        model_config = expected_payload.get("model_config")
+        expected_training = (
+            model_config.get("training") if isinstance(model_config, dict) else None
+        )
+        if not isinstance(expected_training, dict):
+            return "completed_run_training_policy_missing"
+        if (not _is_schema_v1(manifest.get("schema_version"))
                 or manifest.get("status") != "complete"
                 or manifest.get("training_ready") is not True
                 or manifest.get("trainer_invoked") is not True
@@ -668,6 +716,10 @@ def _completed_run_blocker(
                 or manifest.get("label_contract_sha256") != LABEL_CONTRACT_SHA256
                 or manifest.get("policy_id") != expected_payload["policy"]["policy_id"]
                 or manifest.get("policy_sha256") != expected_payload["policy"]["policy_sha256"]
+                or manifest.get("deployment_status")
+                   != expected_training.get("deployment_status")
+                or manifest.get("operational_use_allowed")
+                   is not expected_training.get("operational_use_allowed")
                 or manifest.get("label_manifest_sha256")
                    != expected_payload["inputs"]["label_manifest_sha256"]):
             return "completed_run_identity_mismatch"
@@ -698,8 +750,14 @@ def _completed_run_blocker(
                 return "completed_run_artifact_hash_mismatch"
             checked[name] = record
         lock_path = resolved_run / "selection_locked_before_test.json"
-        lock = _read_json(lock_path, "completed_run_selection_lock_invalid")
-        report = _read_json(resolved_run / "report.json", "completed_run_report_invalid")
+        lock = _read_json(
+            lock_path, "completed_run_selection_lock_invalid",
+            max_bytes=MAX_COMPLETED_RUN_METADATA_BYTES,
+        )
+        report = _read_json(
+            resolved_run / "report.json", "completed_run_report_invalid",
+            max_bytes=MAX_COMPLETED_RUN_METADATA_BYTES,
+        )
         if (lock.get("training_key") != training_key
                 or lock.get("evaluation_generation_id")
                    != expected_payload["evaluation_generation_id"]
@@ -712,7 +770,11 @@ def _completed_run_blocker(
                    != expected_payload["evaluation_generation_id"]
                 or report.get("holdout_cohort_sha256") != holdout_cohort_sha256
                 or report.get("policy_sha256") != expected_payload["policy"]["policy_sha256"]
-                or report.get("predictor_columns") != list(PREDICTOR_COLUMNS)):
+                or report.get("predictor_columns") != list(PREDICTOR_COLUMNS)
+                or report.get("deployment_status")
+                   != expected_training.get("deployment_status")
+                or report.get("operational_use_allowed")
+                   is not expected_training.get("operational_use_allowed")):
             return "completed_run_selection_or_report_mismatch"
     except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         return "completed_run_integrity_unverifiable"
@@ -727,6 +789,7 @@ def _existing_run_result(
 ) -> TrainingRunResult:
     import wildfire_holdout_registry
 
+    reconciliation_writes = False
     blocker = _completed_run_blocker(
         run_dir, training_key, payload, holdout_cohort_sha256
     )
@@ -744,16 +807,39 @@ def _existing_run_result(
                 model_root=MODEL_ROOT,
             )
             if registry_status.get("status") != "already_completed":
-                blocker = registry_status.get(
-                    "blocker", "holdout_registry_completion_not_verified"
-                )
+                registry_blocker = registry_status.get("blocker")
+                if registry_blocker == "reservation_exists_review_required":
+                    completion = wildfire_holdout_registry.complete_reservation(
+                        HOLDOUT_REGISTRY_PATH,
+                        generation_id=payload["evaluation_generation_id"],
+                        training_key=training_key,
+                        manifest_path=run_dir / "manifest.json",
+                        model_root=MODEL_ROOT,
+                        include_write_status=True,
+                    )
+                    reconciliation_writes = (
+                        completion.get("writes_performed") is True
+                    )
+                    if completion.get("status") == "complete":
+                        return TrainingRunResult(
+                            status="reservation_reconciled",
+                            path=run_dir,
+                            training_key=training_key,
+                            writes_performed=reconciliation_writes,
+                            trainer_invoked=False,
+                        )
+                    blocker = "holdout_registry_reconciliation_unverified"
+                else:
+                    blocker = registry_blocker or (
+                        "holdout_registry_completion_not_verified"
+                    )
         except (OSError, RuntimeError, ValueError, TypeError, KeyError) as error:
             blocker = f"holdout_registry_unverifiable:{type(error).__name__}"
     return TrainingRunResult(
         status="already_trained" if blocker is None else "review_required",
         path=run_dir,
         training_key=training_key,
-        writes_performed=writes_performed,
+        writes_performed=writes_performed or reconciliation_writes,
         blocker=blocker,
     )
 
@@ -774,14 +860,17 @@ def _run_trusted_verifier(
     except (OSError, subprocess.TimeoutExpired) as error:
         raise VerificationRunError("trusted_verifier_execution_failed", None) from error
     try:
-        result = json.loads(process.stdout)
-    except (TypeError, json.JSONDecodeError) as error:
+        result = json.loads(
+            process.stdout,
+            object_pairs_hook=_json_object_without_duplicate_keys,
+        )
+    except (TypeError, ValueError, RecursionError) as error:
         raise VerificationRunError("trusted_verifier_result_invalid", None) from error
     writes = result.get("writes_performed") if isinstance(result, dict) else None
     if not isinstance(result, dict) or process.returncode != 0:
         raise VerificationRunError("trusted_verifier_rejected_bundle",
                                    writes if isinstance(writes, bool) else None)
-    if (result.get("schema_version") != 1
+    if (not _is_schema_v1(result.get("schema_version"))
             or result.get("status") != "verified"
             or result.get("bundle_manifest_sha256") != bundle_manifest_sha256
             or result.get("proof_artifact_hashes") != proof_artifact_hashes
@@ -911,7 +1000,7 @@ def _validate_proof_manifest(
 ) -> None:
     trusted = policy["trusted_settlement_verifier"]
     viirs_policy = policy["viirs_qa_provenance"]
-    if (proof.get("schema_version") != 1
+    if (not _is_schema_v1(proof.get("schema_version"))
             or proof.get("proof_type") != "settled_label_maturity"
             or proof.get("status") != "verified"
             or proof.get("provider_maturity_verified") is not True
@@ -1067,7 +1156,7 @@ def _verify_proof_artifacts_for_row(
         "end_exclusive_utc": target_end.isoformat(),
     }
     trusted = policy["trusted_settlement_verifier"]
-    if (evidence.get("schema_version") != 1
+    if (not _is_schema_v1(evidence.get("schema_version"))
             or evidence.get("status") != "verified"
             or evidence.get("proof_type") != proof_type
             or evidence.get("proof_id") != row["proof_id"]
@@ -1372,8 +1461,11 @@ def _load_label_bundle(
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     bundle_dir = _confined(LABEL_BUNDLE_ROOT, label_bundle_dir, "label_bundle_directory")
     manifest_path = _confined(bundle_dir, bundle_dir / "manifest.json", "label_bundle_manifest")
-    manifest = _read_json(manifest_path, "settled_label_manifest_invalid")
-    if (manifest.get("schema_version") != 1
+    manifest = _read_json(
+        manifest_path, "settled_label_manifest_invalid",
+        max_bytes=MAX_LABEL_MANIFEST_BYTES,
+    )
+    if (not _is_schema_v1(manifest.get("schema_version"))
             or manifest.get("status") != "complete"
             or manifest.get("labels_assigned") is not True
             or manifest.get("training_ready") is not True
@@ -1712,9 +1804,16 @@ def discover_latest_label_bundle(
         try:
             if manifest_path.stat().st_size > MAX_LABEL_MANIFEST_BYTES:
                 raise ValueError("label_bundle_manifest_oversize")
-            manifest_bytes = manifest_path.read_bytes()
-            manifest = json.loads(manifest_bytes.decode("utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
+            with manifest_path.open("rb") as stream:
+                manifest_bytes = stream.read(MAX_LABEL_MANIFEST_BYTES + 1)
+            if len(manifest_bytes) > MAX_LABEL_MANIFEST_BYTES:
+                raise ValueError("label_bundle_manifest_oversize")
+            manifest = json.loads(
+                manifest_bytes.decode("utf-8"),
+                object_pairs_hook=_json_object_without_duplicate_keys,
+            )
+        except (OSError, UnicodeError, json.JSONDecodeError, ValueError,
+                RecursionError) as error:
             return {**common, "status": "review_required",
                     "blocker": f"label_bundle_manifest_unreadable:{type(error).__name__}",
                     "bundle_id": entry.name}
@@ -1726,7 +1825,7 @@ def discover_latest_label_bundle(
                 or manifest.get("labels_assigned") is not True
                 or manifest.get("training_ready") is not True):
             continue
-        if (manifest.get("schema_version") != 1
+        if (not _is_schema_v1(manifest.get("schema_version"))
                 or manifest.get("bundle_id") != entry.name
                 or manifest.get("feature_contract_id") != FEATURE_CONTRACT_ID
                 or manifest.get("feature_contract_sha256") != FEATURE_CONTRACT_SHA256
@@ -1806,9 +1905,31 @@ def create_plan(
             model_root=MODEL_ROOT if MODEL_ROOT.exists() else None,
         )
         if registry_status["status"] == "review_required":
+            if registry_status.get("blocker") == "reservation_exists_review_required":
+                run_dir = MODEL_ROOT / f"operational_wildfire_{training_key}"
+                completed_run_blocker = _completed_run_blocker(
+                    run_dir, training_key, key_payload, cohort_sha
+                )
+                if completed_run_blocker is None:
+                    return {
+                        "status": "reconciliation_available",
+                        "training_ready": False,
+                        "reconciliation_required": True,
+                        "trainer_invoked": False,
+                        "writes_performed": False,
+                        "provider_requests_performed": False,
+                        "training_key": training_key,
+                        "evaluation_generation_id": key_payload[
+                            "evaluation_generation_id"
+                        ],
+                        "holdout_cohort_sha256": cohort_sha,
+                        "holdout_registry": registry_status,
+                        "blocker": "holdout_completion_reconciliation_required",
+                    }
             return {
                 "status": "blocked",
                 "training_ready": False,
+                "reconciliation_required": False,
                 "trainer_invoked": False,
                 "writes_performed": False,
                 "provider_requests_performed": False,
@@ -2128,6 +2249,8 @@ def train(
                 "label_contract_sha256": LABEL_CONTRACT_SHA256,
                 "policy_id": policy["policy_id"],
                 "policy_sha256": policy_sha,
+                "deployment_status": policy["training"]["deployment_status"],
+                "operational_use_allowed": policy["training"]["operational_use_allowed"],
                 "label_manifest_sha256": inputs["label_manifest_sha256"],
                 "selection_lock_sha256": lock_sha,
                 "artifacts": artifacts,
@@ -2197,13 +2320,20 @@ def main(argv: list[str] | None = None) -> int:
                 "status": result.status,
                 "model_run_dir": str(result.path),
                 "training_key": result.training_key,
-                "training_ready": result.status in {"complete", "already_trained"},
+                "training_ready": result.status in {
+                    "complete", "already_trained", "reservation_reconciled",
+                },
+                "holdout_reservation_reconciled": (
+                    result.status == "reservation_reconciled"
+                ),
                 "trainer_invoked": result.trainer_invoked,
                 "writes_performed": result.writes_performed,
                 "provider_requests_performed": False,
                 **({"blocker": result.blocker} if result.blocker else {}),
             }, indent=2))
-            return 0 if result.status in {"complete", "already_trained"} else 2
+            return 0 if result.status in {
+                "complete", "already_trained", "reservation_reconciled",
+            } else 2
         except (OSError, RuntimeError, ValueError, TypeError, KeyError, ImportError) as error:
             writes = (error.writes_performed if isinstance(
                 error, (ModelTrainingError, VerificationRunError)

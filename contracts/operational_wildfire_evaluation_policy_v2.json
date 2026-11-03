@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "policy_id": "operational_wildfire_evaluation_policy_v2",
+  "policy_status": "draft_inactive",
+  "training_allowed": false,
+  "scoring_allowed": false,
+  "operational_use_allowed": false,
+  "feature_contract_id": "wildfire_operational_forecast_24h_v2_combined",
+  "feature_contract_sha256": "132e5d9c172a6a30758e6fb31fe8933208766b5168895076506afb6204c00a57",
+  "label_contract_id": "firms_matured_cell_window_event_24h_v1",
+  "label_contract_sha256": "7b506ea00eab8d7f943eaddb114aa39e4867cd84a8eef7ca24a023fbe67a7414",
+  "split": {
+    "unit": "issue_time_utc; all grid cells for an issue time stay in one partition; exactly one feature_snapshot_id per issue time",
+    "ordering": "chronological_ascending",
+    "partition_order": ["train", "calibration", "validation", "test"],
+    "period_roles": {
+      "train": "[2022-01-01T00:00:00Z, 2024-01-01T00:00:00Z), matching the SRS-03 2022-2023 training period",
+      "calibration": "[2024-01-01T00:00:00Z, validation_start_utc), a frozen initial subperiod of calendar year 2024",
+      "validation": "[validation_start_utc, 2025-01-01T00:00:00Z), a frozen later, non-overlapping subperiod of calendar year 2024; model and threshold selection only",
+      "test": "[2025-01-01T00:00:00Z, 2026-01-01T00:00:00Z); open only after candidate and threshold selection are frozen"
+    },
+    "cutoffs_utc": {
+      "calibration_start_utc": "2024-01-01T00:00:00Z",
+      "validation_start_utc": null,
+      "test_start_utc": "2025-01-01T00:00:00Z",
+      "test_end_exclusive_utc": "2026-01-01T00:00:00Z"
+    },
+    "cutoff_policy": "draft until validation_start_utc is approved and frozen before any v2 model comparison; never reuse calibration rows for threshold/model selection or test rows for tuning",
+    "target_window_hours": 24,
+    "purge_cross_boundary_target_windows": true,
+    "require_non_overlapping_target_windows_between_partitions": true,
+    "minimum_issue_groups_per_partition": 3
+  },
+  "calibration": {
+    "method": "sigmoid",
+    "fit_partition": "calibration only",
+    "apply_to": ["validation", "test"],
+    "must_be_disjoint_from_model_and_threshold_selection": true,
+    "minimum_positive_rows": 20,
+    "minimum_negative_rows": 20,
+    "minimum_positive_issue_times": 5,
+    "minimum_negative_issue_times": 5,
+    "insufficient_support_behavior": "report calibration metrics as unavailable and keep results exploratory; do not fit on validation or test as a fallback"
+  },
+  "selection_support": {
+    "validation_minimum_positive_rows": 100,
+    "validation_minimum_negative_rows": 100,
+    "validation_minimum_positive_issue_times": 10,
+    "validation_minimum_negative_issue_times": 10,
+    "below_minimum_behavior": "do not select a model or threshold; report exploratory metrics only"
+  },
+  "training": {
+    "model_candidates": ["lr", "rf"],
+    "optional_model_candidates": ["xgboost"],
+    "random_seed": 42,
+    "model_selection_metric": "validation_average_precision",
+    "preprocessing_fit_partition": "train only",
+    "class_weighting_fit_partition": "train only",
+    "downsampling": "optional and train only; retain original evaluation prevalence",
+    "unknown_label_policy": "exclude and count; never map unknown to zero",
+    "row_eligibility": "settled positive/negative label, data_status=ready, is_synthetic=false, all 26 predictors finite, and all source/label/proof verification gates passed",
+    "missing_predictor_policy": "no imputation under the pinned combined-v2 feature contract; any missing required predictor makes the row insufficient_data. This is a proposed stricter deviation from the SRS-03 train-fitted weather imputation clause and must remain inactive until the requirement owner approves it or a new feature contract implements train-only imputation."
+  },
+  "baselines": {
+    "required": ["global_prevalence", "monthly_smoothed_prevalence"],
+    "global_prevalence": "training-partition positive rate; preserve validation/test prevalence",
+    "monthly_smoothed_prevalence": "(month_positive_count + alpha * global_prevalence) / (month_row_count + alpha); select and pin alpha using training data only; use global prevalence when a month has no train support"
+  },
+  "threshold_policy": {
+    "selection_partition": "validation only",
+    "maximum_mean_daily_alert_fraction": 0.05,
+    "selection_objective": "maximize recall among thresholds that meet the period-mean alert budget; break ties with the higher threshold",
+    "is_per_issue_hard_cap": false,
+    "test_rule": "report observed test alert fraction; never retune on test",
+    "no_useful_threshold_behavior": "keep risk categories unpublished and label scores research_only"
+  },
+  "required_metrics": [
+    "average_precision",
+    "precision_at_validation_threshold",
+    "recall_at_validation_threshold",
+    "f1_at_validation_threshold",
+    "confusion_matrix_at_validation_threshold",
+    "recall_at_5_percent",
+    "mean_daily_alert_fraction",
+    "brier_score_when_calibrated",
+    "reliability_diagram_when_calibrated",
+    "support_and_coverage_by_month_and_season"
+  ],
+  "required_comparisons": {
+    "same_examples_and_issue_time_splits": true,
+    "weather_variants": {
+      "variants": ["trailing_weather_only", "forecast_weather_only", "combined_trailing_and_forecast_weather"],
+      "schema_rule": "trailing-only and forecast-only are separate, versioned feature contracts with their own IDs and hashes; the 26-predictor combined contract remains the primary candidate and no subset may be trained under its contract ID",
+      "selection_partition": "validation only",
+      "primary_metric": "average_precision"
+    },
+    "cross_contract_cohort_binding": {
+      "required": true,
+      "same_exact_eligible_row_intersection": true,
+      "same_label_row_hashes": true,
+      "reject_variant_specific_missingness_cohorts": true,
+      "comparison_level_hashes": {
+        "logical_candidate_rows": {
+          "algorithm": "sha256_domain_separated_v1",
+          "domain_separator": "wildfire-v2-shared-logical-row-set-v1\n",
+          "key_fields": ["grid_id", "issue_time_utc"],
+          "sort_order": "ascending issue_time_utc then grid_id",
+          "payload_shape": {
+            "rows": [
+              {"grid_id": "<string>", "issue_time_utc": "<canonical-utc-z-whole-second>"}
+            ]
+          },
+          "canonicalization": "Hash the exact common eligible logical row-key set without feature_snapshot_id; canonical UTC-Z whole-second timestamps, sorted JSON keys, UTF-8, compact separators, reject NaN/Infinity."
+        },
+        "issue_time_partition_membership": {
+          "algorithm": "sha256_domain_separated_v1",
+          "domain_separator": "wildfire-v2-shared-issue-partition-v1\n",
+          "key_fields": ["issue_time_utc", "partition"],
+          "sort_order": "ascending issue_time_utc",
+          "payload_shape": {
+            "assignments": [
+              {"issue_time_utc": "<canonical-utc-z-whole-second>", "partition": "<train|calibration|validation|test|purged>"}
+            ]
+          },
+          "canonicalization": "Hash one shared assignment per issue_time_utc without feature contract or snapshot fields; canonical UTC-Z whole-second timestamps, sorted JSON keys, UTF-8, compact separators, reject NaN/Infinity."
+        }
+      },
+      "per_variant_hashes_required": [
+        "feature_contract_id_and_sha256",
+        "issue_time_to_feature_snapshot_id_mapping_sha256",
+        "candidate_manifest_and_artifact_sha256_by_issue_time",
+        "contract_bound_partition_membership_sha256",
+        "purge_result_sha256"
+      ],
+      "comparison_manifest_required_fields": [
+        "variant_feature_contract_id_and_sha256_by_variant",
+        "shared_logical_grid_issue_row_set_sha256",
+        "shared_settled_label_row_hash_set_sha256",
+        "shared_contract_independent_issue_partition_membership_sha256",
+        "per_variant_snapshot_mapping_and_artifact_hashes",
+        "per_variant_contract_bound_membership_and_purge_hashes",
+        "policy_and_threshold_sha256"
+      ]
+    },
+    "fire_history_ablation": "repeat on the same eligible issue-time subset without fire-history predictors under a separately versioned feature contract; report the subset with no detections in the previous 7 days"
+  },
+  "acceptance_support": {
+    "minimum_heldout_positive_rows": 100,
+    "minimum_heldout_negative_rows": 100,
+    "minimum_heldout_distinct_issue_times": 30,
+    "minimum_heldout_positive_issue_times": 10,
+    "minimum_heldout_negative_issue_times": 10,
+    "minimum_positive_issue_times_per_season": {"wet": 5, "dry": 5},
+    "minimum_negative_issue_times_per_season": {"wet": 5, "dry": 5},
+    "below_support_behavior": "exploratory_only; do not claim predictive acceptance",
+    "thirty_day_pr_auc_minimum_positive_rows": 20,
+    "uncertainty": "weekly temporal block bootstrap when heldout support permits; report when not computable"
+  },
+  "lineage_and_reproducibility": {
+    "source_lineage_key": ["issue_time_utc", "source_vintage_id"],
+    "candidate_snapshot_mapping_required": true,
+    "holdout_identity_fields": [
+      "issue_time_utc_to_feature_snapshot_id_mapping",
+      "candidate_manifest_sha256",
+      "candidate_artifact_sha256",
+      "outcome_manifest_sha256_by_issue_time_and_source_vintage",
+      "settled_label_manifest_sha256",
+      "proof_artifact_hashes",
+      "evaluation_policy_sha256",
+      "frozen_split_cutoffs_utc",
+      "issue_time_partition_membership_sha256",
+      "purge_result_sha256",
+      "threshold_policy_sha256",
+      "code_revision_and_dirty_tree_sha256",
+      "dependency_snapshot_sha256",
+      "random_seed",
+      "model_parameters_by_candidate",
+      "training_row_order_sha256",
+      "raw_runtime_metadata"
+    ],
+    "raw_runtime_metadata": ["python_version", "installed_distribution_versions", "system_platform", "os_build", "machine_architecture", "blas_openmp_runtime_versions", "worker_thread_settings", "cpu_count"]
+  },
+  "trusted_verifiers": {
+    "pin_authority_contract_id": "wildfire_combined_v2_candidate_label_cohort_binding_v1",
+    "pin_consistency_rule": "use the verifier IDs, paths, and hashes pinned only by the cohort-binding contract; reject a bundle if copied pins differ",
+    "activation": "blocked until each verifier is implemented, independently reviewed, pinned, and returns offline read-only evidence bound to every source hash"
+  },
+  "srs_alignment_gates": {
+    "train_fitted_weather_imputation": "SRS-03 §3 requires permitted 7-day weather gaps to be imputed using a pipeline fitted on train. The current v2 feature contract instead aggregates finite hours without train-fitted imputation and excludes missing predictors; this mismatch blocks policy activation until resolved.",
+    "partial_7d_precipitation_sum": "when the 152/168-hour coverage gate passes with missing samples, the current feature contract sums finite observations without scaling or imputation; this can understate full-window accumulation and must not be described as a complete 7-day total. Preserve coverage metadata and keep the policy inactive until reviewed."
+  },
+  "limitations": [
+    "This policy is a design draft, not an approval to train, score, serve, or use predictions operationally.",
+    "Cutoffs and verifier identities are incomplete; local source/label bundles do not satisfy readiness requirements."
+  ]
+}

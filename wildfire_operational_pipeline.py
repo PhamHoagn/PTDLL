@@ -14,6 +14,9 @@ Examples::
     python wildfire_operational_pipeline.py status --archive-id ARCHIVE_ID
     python wildfire_operational_pipeline.py outcomes --archive-id ARCHIVE_ID --execute
     python wildfire_operational_pipeline.py evidence --archive-id ARCHIVE_ID --snapshot-id SNAPSHOT_ID --execute
+    python wildfire_operational_pipeline.py stage-local --input-dir data/local_inbox/run1 --stage-id run1 --source-kind weather_forecast --provider-claim "Open-Meteo" --product-claim "forecast"
+    python wildfire_operational_pipeline.py inspect-staged --stage-id run1
+    python wildfire_operational_pipeline.py reference-inventory --manifest <local_bronze_manifest.json>
 """
 
 from __future__ import annotations
@@ -27,10 +30,21 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+# This CLI is used for read-only preflights as well as explicit execute paths.
+# Keep Python import caches from becoming repository writes during either mode.
+sys.dont_write_bytecode = True
+
 import archive_operational_outcomes as outcome_archiver
 import archive_operational_vintages as vintage_collector
 import build_operational_candidate as candidate_builder
 import build_operational_observation_evidence as observation_evidence
+import import_local_firms_observation_inventory as reference_inventory
+import stage_local_wildfire_artifacts as local_stager
+import wildfire_operational_scoring as scoring_preflight
+import wildfire_combined_v2_plan as combined_v2_preflight
+import wildfire_combined_v2_candidates as combined_v2_candidates
+import wildfire_combined_v2_sources as combined_v2_sources
+import wildfire_combined_v3_training_plan as combined_v3_training_preflight
 from wildfire_prospective_contracts import candidate_matches_contract
 
 
@@ -681,6 +695,9 @@ def create_training_plan(
         "schema_version": 1,
         "status": status,
         "training_ready": prospective.get("training_ready") is True,
+        "reconciliation_required": (
+            prospective.get("reconciliation_required") is True
+        ),
         "trainer_invoked": False,
         "writes_performed": False,
         "provider_requests_performed": False,
@@ -695,6 +712,228 @@ def create_training_plan(
         "prospective_training": prospective,
         "blockers": ([prospective["blocker"]]
                      if isinstance(prospective.get("blocker"), str) else []),
+    }
+
+
+def _local_staging_interruption_result(
+    error: KeyboardInterrupt,
+    plan: dict[str, Any] | None,
+    execute: bool,
+) -> dict[str, Any]:
+    published_state: bool | None = False
+    temporary_state: bool | None = False
+    if execute and isinstance(plan, dict):
+        try:
+            published_state = local_stager._published_stage_state(plan)
+        except BaseException:
+            published_state = None
+        try:
+            temporary_state = local_stager._temporary_stage_state(plan)
+        except BaseException:
+            temporary_state = None
+    staging_published = bool(
+        getattr(error, "staging_published", False) or published_state is True
+    )
+    partial_staging_may_remain = bool(
+        getattr(error, "partial_staging_may_remain", False)
+        or published_state is None
+        or temporary_state is True
+        or temporary_state is None
+    )
+    writes_performed = bool(
+        getattr(error, "staging_mutation_may_have_occurred", False)
+        or staging_published
+        or partial_staging_may_remain
+    )
+    return {
+        "status": "interrupted",
+        "error": str(error)[:160],
+        "training_ready": False,
+        "labels_assigned": False,
+        "provider_requests_performed": False,
+        "writes_performed": writes_performed,
+        "partial_staging_may_remain": partial_staging_may_remain,
+        "staging_published": staging_published,
+    }
+
+
+def stage_local_artifacts(args: argparse.Namespace) -> dict[str, Any]:
+    """Route offline local intake through the isolated, unverified staging boundary."""
+    plan: dict[str, Any] | None = None
+    try:
+        plan = local_stager.create_plan(args)
+        args._local_staging_plan = plan
+        return local_stager.execute_plan(args, plan) if args.execute else plan
+    except local_stager.IntakeInterrupted as error:
+        return _local_staging_interruption_result(error, plan, args.execute)
+    except KeyboardInterrupt as error:
+        return _local_staging_interruption_result(error, plan, args.execute)
+    except local_stager.IntakeError as error:
+        return {
+            "status": "blocked",
+            "error": f"{type(error).__name__}:{str(error)[:160]}",
+            "training_ready": False,
+            "labels_assigned": False,
+            "provider_requests_performed": False,
+            "writes_performed": error.staging_mutation_may_have_occurred,
+            "partial_staging_may_remain": error.partial_staging_may_remain,
+            "storage_preflight": error.storage_preflight,
+        }
+    except (OSError, ValueError) as error:
+        return {
+            "status": "blocked",
+            "error": f"{type(error).__name__}:{str(error)[:160]}",
+            "training_ready": False,
+            "labels_assigned": False,
+            "provider_requests_performed": False,
+            "writes_performed": False,
+            "partial_staging_may_remain": False,
+        }
+
+
+def build_reference_inventory(args: argparse.Namespace) -> dict[str, Any]:
+    """Map local NRT observations to Gold spatial evidence without creating labels."""
+    try:
+        return reference_inventory.build(
+            args.manifest, args.gold_run_id, args.execute
+        )
+    except reference_inventory.InventoryCleanupError as error:
+        return {
+            "status": "blocked",
+            "error": str(error),
+            "provider_requests_performed": False,
+            "trainer_invoked": False,
+            "published_output": bool(
+                getattr(error, "inventory_published_output", False)
+            ),
+            "partial_output_may_remain": bool(
+                getattr(error, "inventory_partial_output_may_remain", True)
+            ),
+            "writes_performed": bool(
+                getattr(error, "inventory_writes_may_have_occurred", True)
+            ),
+        }
+    except KeyboardInterrupt as error:
+        return {
+            "status": "interrupted",
+            "provider_requests_performed": False,
+            "trainer_invoked": False,
+            "published_output": bool(
+                getattr(error, "inventory_published_output", False)
+            ),
+            "partial_output_may_remain": bool(
+                getattr(error, "inventory_partial_output_may_remain", False)
+            ),
+            "writes_performed": bool(
+                getattr(error, "inventory_writes_may_have_occurred", False)
+            ),
+        }
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return {
+            "status": "blocked",
+            "error": f"{type(error).__name__}:{str(error)[:160]}",
+            "provider_requests_performed": False,
+            "trainer_invoked": False,
+            "published_output": bool(
+                getattr(error, "inventory_published_output", False)
+            ),
+            "partial_output_may_remain": bool(
+                getattr(error, "inventory_partial_output_may_remain", False)
+            ),
+            "writes_performed": bool(
+                getattr(error, "inventory_writes_may_have_occurred", False)
+            ),
+        }
+    except Exception as error:
+        return {
+            "status": "failed",
+            "error": f"{type(error).__name__}:{str(error)[:160]}",
+            "provider_requests_performed": False,
+            "trainer_invoked": False,
+            "published_output": bool(
+                getattr(error, "inventory_published_output", False)
+            ),
+            "partial_output_may_remain": bool(
+                getattr(error, "inventory_partial_output_may_remain", False)
+            ),
+            "writes_performed": bool(
+                getattr(error, "inventory_writes_may_have_occurred", False)
+            ),
+        }
+
+
+def inspect_combined_v2_candidate(candidate_id: str) -> dict[str, Any]:
+    """Read and integrity-check one v2 candidate without opening readiness gates."""
+    try:
+        frame, manifest = combined_v2_candidates.read_candidate_bundle(candidate_id)
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        code = getattr(error, "code", None)
+        return {
+            "schema_version": 1,
+            "command": "combined-v2-candidate-audit",
+            "candidate_id": candidate_id,
+            "status": "blocked",
+            "blockers": [code or f"candidate_audit_failed:{type(error).__name__}"],
+            "artifact_hash_matches_manifest": False,
+            "candidate_schema_and_semantics_validated": False,
+            "source_component_hashes_verified": False,
+            "source_asof_eligibility_verified": False,
+            "labels_attached": False,
+            "training_ready": False,
+            "scoring_ready": False,
+            "forecast_accepted": False,
+            "model_trained": False,
+            "scores_computed": False,
+            "writes_performed": False,
+            "network_requests_performed": False,
+            "provider_requests_performed": False,
+        }
+
+    counts = frame["data_status"].value_counts().to_dict()
+    return {
+        "schema_version": 1,
+        "command": "combined-v2-candidate-audit",
+        "candidate_id": candidate_id,
+        "status": "audit_complete",
+        "acceptance_status": "blocked",
+        "feature_contract_id": manifest["feature_contract_id"],
+        "feature_contract_sha256": manifest["feature_contract_sha256"],
+        "feature_snapshot_id": manifest["feature_snapshot_id"],
+        "row_count": len(frame),
+        "feature_complete_rows": int(counts.get("ready", 0)),
+        "insufficient_data_rows": int(counts.get("insufficient_data", 0)),
+        "artifact_hash_matches_manifest": True,
+        "candidate_schema_and_semantics_validated": True,
+        "source_component_hashes_verified": False,
+        "source_asof_eligibility_verified": False,
+        "lineage_claim_semantics": manifest["lineage_claim_semantics"],
+        "source_evidence_reverified_on_read": False,
+        "manifest_authentication": manifest["manifest_authentication"],
+        "labels_attached": False,
+        "training_ready": False,
+        "scoring_ready": False,
+        "forecast_accepted": False,
+        "model_trained": False,
+        "scores_computed": False,
+        "writes_performed": False,
+        "network_requests_performed": False,
+        "provider_requests_performed": False,
+        "blockers": [
+            "source_component_artifacts_not_reverified",
+            "source_asof_claims_not_reverified",
+            "settled_labels_not_attached",
+            "combined_v2_trainer_not_implemented",
+            "scoring_and_serving_not_implemented",
+        ],
+        "execution": {
+            "candidate_artifact_read": True,
+            "source_artifacts_read": False,
+            "model_trained": False,
+            "scores_computed": False,
+            "writes_performed": False,
+            "network_requests_performed": False,
+            "provider_requests_performed": False,
+        },
     }
 
 
@@ -745,11 +984,140 @@ def _parser() -> argparse.ArgumentParser:
         "--label-bundle",
         help="preflight this settled-label bundle ID instead of discovering the latest complete bundle",
     )
+
+    scoring_plan_parser = subparsers.add_parser(
+        "scoring-plan",
+        help=(
+            "read-only preflight for prospective candidate/model compatibility; "
+            "never deserializes a model or creates scores"
+        ),
+    )
+    scoring_plan_parser.add_argument(
+        "--candidate-id", required=True,
+        help="candidate ID under data/wildfire_refresh/operational_candidates",
+    )
+    scoring_plan_parser.add_argument(
+        "--model-id", required=True,
+        help="operational model ID under data/wildfire_risk_models/operational",
+    )
+
+    subparsers.add_parser(
+        "output-contract-plan",
+        help=(
+            "read-only audit of the prospective prediction output contract and policy; "
+            "does not read forecast data or produce scores"
+        ),
+    )
+
+    subparsers.add_parser(
+        "combined-v2-plan",
+        help=(
+            "read-only inventory of local sources, labels, candidate/model and "
+            "combined-v2 readiness; never builds features or scores"
+        ),
+    )
+
+    subparsers.add_parser(
+        "combined-v3-training-plan",
+        help=(
+            "read-only v3 cohort/training readiness, including local candidate inventory "
+            "and frozen split/purge checks; never reads labels, trains or scores"
+        ),
+    )
+
+    source_plan_parser = subparsers.add_parser(
+        "combined-v2-source-plan",
+        help=(
+            "verify explicit local Gold/forecast/history bundle manifests, "
+            "artifact hashes and Parquet schemas; never builds features or scores"
+        ),
+    )
+    source_plan_parser.add_argument(
+        "--issue-time-utc", required=True,
+        help="UTC issue time for source/as-of classification",
+    )
+    source_plan_parser.add_argument("--gold-run-id")
+    source_plan_parser.add_argument("--forecast-vintage-id")
+    source_plan_parser.add_argument("--historical-weather-bundle-id")
+    source_plan_parser.add_argument("--fire-history-bundle-id")
+
+    candidate_audit_parser = subparsers.add_parser(
+        "combined-v2-candidate-audit",
+        help=(
+            "read one local v2 candidate and verify its artifact/schema integrity; "
+            "does not reverify sources, train, score or write"
+        ),
+    )
+    candidate_audit_parser.add_argument("--candidate-id", required=True)
+
+    stage_parser = subparsers.add_parser(
+        "stage-local",
+        help=(
+            "plan or stage genuine local files offline; staged files remain "
+            "unverified and are not activated"
+        ),
+    )
+    stage_parser.add_argument("--input-dir", required=True)
+    stage_parser.add_argument("--stage-id", required=True)
+    stage_parser.add_argument(
+        "--source-kind", required=True,
+        choices=sorted(local_stager.SOURCE_KINDS),
+    )
+    stage_parser.add_argument("--provider-claim", required=True)
+    stage_parser.add_argument("--product-claim")
+    stage_parser.add_argument(
+        "--execute", action="store_true",
+        help="copy and hash into isolated import_staging; does not promote or train",
+    )
+
+    inspect_staged_parser = subparsers.add_parser(
+        "inspect-staged",
+        help=(
+            "read one local staged package and check its manifest/file hashes; "
+            "never verifies source authenticity or enables training"
+        ),
+    )
+    inspect_staged_parser.add_argument("--stage-id", required=True)
+    inspect_staged_parser.add_argument(
+        "--metadata-only", action="store_true",
+        help="skip reading file contents; validates manifest paths and recorded sizes only",
+    )
+
+    reference_parser = subparsers.add_parser(
+        "reference-inventory",
+        help=(
+            "plan or map a local hash-checked FIRMS NRT batch as retrospective "
+            "Gold-spatial observations; never creates labels"
+        ),
+    )
+    reference_parser.add_argument(
+        "--manifest", required=True,
+        help="local NASA FIRMS Bronze manifest inside this checkout",
+    )
+    reference_parser.add_argument(
+        "--gold-run-id", default=reference_inventory.DEFAULT_GOLD_RUN_ID,
+    )
+    reference_parser.add_argument(
+        "--execute", action="store_true",
+        help=(
+            "write a separate retrospective reference inventory under "
+            "data/wildfire_reference_imports"
+        ),
+    )
+    verify_reference_parser = subparsers.add_parser(
+        "verify-reference-inventory",
+        help=(
+            "recheck one local retrospective FIRMS inventory; never promotes "
+            "it to an operational source or label"
+        ),
+    )
+    verify_reference_parser.add_argument("--inventory-id", required=True)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    result: dict[str, Any] | None = None
     try:
         if args.command == "collect":
             result = collect(args)
@@ -761,6 +1129,34 @@ def main(argv: list[str] | None = None) -> int:
                       observation_evidence.create_plan(args.archive_id, args.snapshot_id))
         elif args.command == "training-plan":
             result = create_training_plan(args.archive_ids, args.label_bundle)
+        elif args.command == "scoring-plan":
+            result = scoring_preflight.create_plan(args.candidate_id, args.model_id)
+        elif args.command == "output-contract-plan":
+            result = scoring_preflight.create_output_contract_plan()
+        elif args.command == "combined-v2-plan":
+            result = combined_v2_preflight.create_plan()
+        elif args.command == "combined-v3-training-plan":
+            result = combined_v3_training_preflight.create_plan()
+        elif args.command == "combined-v2-source-plan":
+            result = combined_v2_sources.create_source_verification_plan(
+                issue_time_utc=args.issue_time_utc,
+                gold_run_id=args.gold_run_id,
+                forecast_vintage_id=args.forecast_vintage_id,
+                historical_weather_bundle_id=args.historical_weather_bundle_id,
+                fire_history_bundle_id=args.fire_history_bundle_id,
+            )
+        elif args.command == "combined-v2-candidate-audit":
+            result = inspect_combined_v2_candidate(args.candidate_id)
+        elif args.command == "stage-local":
+            result = stage_local_artifacts(args)
+        elif args.command == "inspect-staged":
+            result = local_stager.inspect_staged_package(
+                args.stage_id, verify_hashes=not args.metadata_only,
+            )
+        elif args.command == "reference-inventory":
+            result = build_reference_inventory(args)
+        elif args.command == "verify-reference-inventory":
+            result = reference_inventory.verify_inventory(args.inventory_id)
         else:
             result = inspect_cycle(args.archive_id)
         print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True), flush=True)
@@ -772,7 +1168,66 @@ def main(argv: list[str] | None = None) -> int:
             failure_statuses.update({
                 "source_archive_incomplete_or_invalid", "candidate_missing_or_invalid",
             })
+        if args.command in {
+            "scoring-plan", "output-contract-plan", "combined-v2-plan",
+            "combined-v2-source-plan", "combined-v3-training-plan",
+        }:
+            return 0 if result.get("status") in {
+                "preflight_ready_execution_disabled", "contract_ready",
+                "inventory_complete_execution_disabled",
+                "ready_for_feature_transform",
+            } else 1
+        if args.command == "combined-v2-candidate-audit":
+            return 0 if result.get("status") == "audit_complete" else 1
+        if args.command in {"stage-local", "reference-inventory"}:
+            if result.get("status") in {"blocked", "failed", "interrupted"}:
+                return 130 if result.get("status") == "interrupted" else 1
+        if args.command == "inspect-staged":
+            return 0 if result.get("status") == "inspection_complete" else 1
+        if args.command == "verify-reference-inventory":
+            return 0 if result.get("status") == "integrity_verified" else 1
         return 1 if result.get("status") in failure_statuses else 0
+    except KeyboardInterrupt as error:
+        completed_result = result if isinstance(result, dict) else {}
+        if args.command == "stage-local" and not isinstance(result, dict):
+            completed_result = _local_staging_interruption_result(
+                error,
+                getattr(args, "_local_staging_plan", None),
+                args.execute,
+            )
+        result_status = completed_result.get("status")
+        writes = bool(
+            completed_result.get("writes_performed")
+            or completed_result.get("writes_or_network_requests_performed")
+            or getattr(error, "staging_mutation_may_have_occurred", False)
+            or getattr(error, "side_effects_may_have_occurred", False)
+        )
+        reference_published = bool(
+            completed_result.get("published_output")
+            or (args.command == "reference-inventory"
+                and result_status == "complete" and writes)
+        )
+        staging_published = bool(
+            completed_result.get("staging_published")
+            or (args.command == "stage-local"
+                and result_status == "staged_unverified" and writes)
+        )
+        print(json.dumps({
+            "status": "interrupted",
+            "command": args.command,
+            "result_status": result_status,
+            "provider_requests_performed": bool(
+                completed_result.get("provider_requests_performed", False)
+            ),
+            "writes_performed": writes,
+            "published_output": reference_published,
+            "partial_output_may_remain": bool(
+                completed_result.get("partial_output_may_remain", False)
+                or completed_result.get("partial_staging_may_remain", False)
+            ),
+            "staging_published": staging_published,
+        }, ensure_ascii=False), file=sys.stderr, flush=True)
+        return 130
     except Exception as error:
         side_effects_may_have_occurred = bool(
             getattr(error, "side_effects_may_have_occurred", False)

@@ -1,0 +1,404 @@
+{
+  "schema_version": 1,
+  "contract_id": "wildfire_operational_forecast_24h_v2_combined",
+  "feature_version": "2.0.0",
+  "status": "design_only",
+  "supersedes_for_new_training": "wildfire_operational_forecast_24h_v1",
+  "purpose": "Combine issue-time-available trailing observed weather, target-window forecast weather, fire-history and seasonality for a 24-hour FIRMS hotspot-detection forecast.",
+  "row_grain": "one Gold-eligible forest grid cell per issue time and composite feature snapshot; at most one composite feature snapshot may appear per issue_time_utc in a candidate or evaluation cohort",
+  "key_columns": ["grid_id", "issue_time_utc", "feature_snapshot_id"],
+  "target": {
+    "event": "FIRMS hotspot detection in the eligible grid cell",
+    "window": {
+      "start_inclusive": "issue_time_utc",
+      "end_exclusive": "issue_time_utc + 24 hours",
+      "timezone": "UTC"
+    },
+    "not_a_claim_of": ["confirmed ignition", "fire perimeter"],
+    "label_contract_id": "firms_matured_cell_window_event_24h_v1",
+    "label_contract_sha256": "7b506ea00eab8d7f943eaddb114aa39e4867cd84a8eef7ca24a023fbe67a7414",
+    "unknown_label_policy": "pending_or_excluded; never map unknown to zero"
+  },
+  "predictor_count": 26,
+  "predictors": [
+    {"name": "forest_fraction", "dtype": "float32", "unit": "fraction", "source": "pinned Gold grid"},
+    {"name": "elevation_center_m", "dtype": "float32", "unit": "m", "source": "pinned Gold grid"},
+    {"name": "slope_estimate_deg", "dtype": "float32", "unit": "degree", "source": "pinned Gold grid"},
+    {"name": "observed_temperature_mean_prev24h_c", "dtype": "float32", "unit": "degree_C", "source": "as-of observed weather", "srs_name": "temperature_mean_24h", "window": "[issue_time_utc - 24h, issue_time_utc)"},
+    {"name": "observed_temperature_max_prev24h_c", "dtype": "float32", "unit": "degree_C", "source": "as-of observed weather", "srs_name": "temperature_max_24h", "window": "[issue_time_utc - 24h, issue_time_utc)"},
+    {"name": "observed_humidity_mean_prev24h_pct", "dtype": "float32", "unit": "percent", "source": "as-of observed weather", "srs_name": "humidity_mean_24h", "window": "[issue_time_utc - 24h, issue_time_utc)"},
+    {"name": "observed_humidity_min_prev24h_pct", "dtype": "float32", "unit": "percent", "source": "as-of observed weather", "srs_name": "humidity_min_24h", "window": "[issue_time_utc - 24h, issue_time_utc)"},
+    {"name": "observed_precipitation_sum_prev24h_mm", "dtype": "float32", "unit": "mm", "source": "as-of observed weather", "srs_name": "precipitation_sum_24h", "window": "[issue_time_utc - 24h, issue_time_utc)"},
+    {"name": "observed_wind_speed_mean_prev24h_ms", "dtype": "float32", "unit": "m/s", "source": "as-of observed weather", "srs_name": "wind_speed_mean_24h", "window": "[issue_time_utc - 24h, issue_time_utc)"},
+    {"name": "observed_wind_speed_max_prev24h_ms", "dtype": "float32", "unit": "m/s", "source": "as-of observed weather", "srs_name": "wind_speed_max_24h", "window": "[issue_time_utc - 24h, issue_time_utc)"},
+    {"name": "observed_precipitation_sum_prev7d_mm", "dtype": "float32", "unit": "mm", "source": "as-of observed weather", "srs_name": "precipitation_sum_7d", "window": "[issue_time_utc - 7d, issue_time_utc)"},
+    {"name": "observed_temperature_mean_prev7d_c", "dtype": "float32", "unit": "degree_C", "source": "as-of observed weather", "srs_name": "temperature_mean_7d", "window": "[issue_time_utc - 7d, issue_time_utc)"},
+    {"name": "observed_humidity_mean_prev7d_pct", "dtype": "float32", "unit": "percent", "source": "as-of observed weather", "srs_name": "humidity_mean_7d", "window": "[issue_time_utc - 7d, issue_time_utc)"},
+    {"name": "forecast_temperature_mean_next24h_c", "dtype": "float32", "unit": "degree_C", "source": "forecast temperature_2m_c", "window": "[issue_time_utc, issue_time_utc + 24h)", "aggregation": "mean"},
+    {"name": "forecast_temperature_max_next24h_c", "dtype": "float32", "unit": "degree_C", "source": "forecast temperature_2m_c", "window": "[issue_time_utc, issue_time_utc + 24h)", "aggregation": "maximum"},
+    {"name": "forecast_temperature_min_next24h_c", "dtype": "float32", "unit": "degree_C", "source": "forecast temperature_2m_c", "window": "[issue_time_utc, issue_time_utc + 24h)", "aggregation": "minimum"},
+    {"name": "forecast_relative_humidity_mean_next24h_pct", "dtype": "float32", "unit": "percent", "source": "forecast relative_humidity_2m_pct", "window": "[issue_time_utc, issue_time_utc + 24h)", "aggregation": "mean"},
+    {"name": "forecast_relative_humidity_min_next24h_pct", "dtype": "float32", "unit": "percent", "source": "forecast relative_humidity_2m_pct", "window": "[issue_time_utc, issue_time_utc + 24h)", "aggregation": "minimum"},
+    {"name": "forecast_precipitation_sum_next24h_mm", "dtype": "float32", "unit": "mm", "source": "forecast precipitation_mm", "window": "[issue_time_utc, issue_time_utc + 24h)", "aggregation": "sum"},
+    {"name": "forecast_wind_speed_mean_next24h_ms", "dtype": "float32", "unit": "m/s", "source": "forecast wind_speed_10m_ms", "window": "[issue_time_utc, issue_time_utc + 24h)", "aggregation": "mean"},
+    {"name": "forecast_wind_speed_max_next24h_ms", "dtype": "float32", "unit": "m/s", "source": "forecast wind_speed_10m_ms", "window": "[issue_time_utc, issue_time_utc + 24h)", "aggregation": "maximum"},
+    {"name": "detection_count_1d", "dtype": "float32", "unit": "count", "source": "as-of FIRMS fire-history events in the same cell", "window": "[issue_time_utc - 24h, issue_time_utc)"},
+    {"name": "detection_count_7d", "dtype": "float32", "unit": "count", "source": "as-of FIRMS fire-history events in the same cell", "window": "[issue_time_utc - 7d, issue_time_utc)"},
+    {"name": "neighbor_detection_count_7d", "dtype": "float32", "unit": "count", "source": "as-of FIRMS fire-history events from other grid cells within 10 km of cell center", "window": "[issue_time_utc - 7d, issue_time_utc)"},
+    {"name": "day_of_year_sin", "dtype": "float32", "unit": "unitless", "source": "UTC issue date; cyclic annual encoding"},
+    {"name": "day_of_year_cos", "dtype": "float32", "unit": "unitless", "source": "UTC issue date; cyclic annual encoding"}
+  ],
+  "optional_predictors": [
+    {"name": "max_frp_7d", "dtype": "float32", "unit": "MW", "condition": "include only if pinned source contains FRP and freeze the choice in a new model feature schema"},
+    {"name": "month", "dtype": "int8", "unit": "month number", "condition": "optional SRS feature; not part of the baseline 26-column predictor order"},
+    {"name": "dominant_land_cover_group", "dtype": "int8", "unit": "pinned source class code", "condition": "include only if the pinned land-cover source provides a validated dominant group; use a new model feature schema"}
+  ],
+  "implementation": {
+    "status": "partial_design_only",
+    "components": {
+      "candidate_builder": "in_memory_feature_transformation_only_from_caller_verified_sources",
+      "training_and_evaluation_path": "not_implemented",
+      "scoring_compatibility_and_output_writer": "not_implemented"
+    },
+    "acceptance_evidence": []
+  },
+  "feature_windows": {
+    "observed_weather_prev24h": {"start_inclusive": "issue_time_utc - 24h", "end_exclusive": "issue_time_utc"},
+    "observed_weather_prev7d": {"start_inclusive": "issue_time_utc - 7d", "end_exclusive": "issue_time_utc"},
+    "fire_history_prev1d": {"start_inclusive": "issue_time_utc - 24h", "end_exclusive": "issue_time_utc"},
+    "fire_history_prev7d": {"start_inclusive": "issue_time_utc - 7d", "end_exclusive": "issue_time_utc"},
+    "forecast_weather_next24h": {"start_inclusive": "issue_time_utc", "end_exclusive": "issue_time_utc + 24h"}
+  },
+  "feature_derivation": {
+    "observed_weather_aggregation": {
+      "sample_key": ["weather_grid_id", "valid_time_utc"],
+      "minimum_valid_hourly_samples": {"prev24h": 22, "prev7d": 152},
+      "coverage_formula": "ceil(0.90 * expected_hourly_samples) finite distinct valid_time_utc values for each required variable independently",
+      "means_maxima_minima": "compute over finite samples in the exact half-open window after its per-variable coverage threshold is met",
+      "precipitation_sum": "sum finite precipitation samples in the exact half-open window after its per-variable coverage threshold is met; do not scale or impute missing hours",
+      "below_threshold": "mark the cell insufficient_data for the affected observed-weather predictors; never fill with zero or train-time imputation"
+    },
+    "forecast_weather_aggregation": {
+      "required_fields": ["weather_grid_id", "issue_time_utc", "valid_time_utc", "source_available_at_utc", "retrieved_at_utc", "available_at_utc", "availability_method", "temperature_2m_c", "relative_humidity_2m_pct", "precipitation_mm", "wind_speed_10m_ms"],
+      "sample_key": ["weather_grid_id", "valid_time_utc"],
+      "window": "[issue_time_utc, issue_time_utc + 24h)",
+      "required_hours": 24,
+      "required_finite_values_per_variable": 24,
+      "aggregation_rule": "use only the exact 24 unique contiguous UTC hours; any missing or non-finite value marks affected cells insufficient_data or blocks source-wide schema failure"
+    },
+    "fire_history_aggregation": {
+      "required_fields": ["detection_id", "grid_id", "latitude", "longitude", "event_time_utc", "source_available_at_utc", "retrieved_at_utc", "available_at_utc", "availability_method"],
+      "coordinate_to_grid_assignment": "project EPSG:4326 coordinates to the pinned EPSG:6933 grid; floor relative to the pinned origin and cell size; the resulting (ix,iy) must resolve to the supplied grid_id in the full Gold candidate universe",
+      "deduplication": "detection_id must be unique in the pinned source snapshot; duplicates reject the snapshot",
+      "same_cell_counts": "count unique detections mapped to the same grid_id in the exact half-open lookback window whose available_at_utc is no later than issue_time_utc",
+      "neighbor_count": "count unique detections in the previous 7 days from other grid_ids using haversine distance from detection coordinates to the target grid center; include only distance <= 10 km and available_at_utc <= issue_time_utc",
+      "zero_count_rule": "zero is valid only when the pinned FIRMS source snapshot is complete for the full region and window; a pinned, verified but incomplete snapshot makes all three fire-history predictors insufficient_data; a missing or unverifiable fire-history bundle blocks feature-table creation; never map an incomplete source to zero"
+    },
+    "seasonality_encoding": {
+      "calendar": "proleptic_gregorian",
+      "date_source": "issue_time_utc converted to UTC",
+      "days_in_year": "365 in non-leap years and 366 in leap years",
+      "angle_radians": "2*pi*(day_of_year - 1)/days_in_year",
+      "day_of_year_sin": "sin(angle_radians)",
+      "day_of_year_cos": "cos(angle_radians)"
+    }
+  },
+  "availability": {
+    "feature_record_fields": ["event_time_utc", "source_available_at_utc", "retrieved_at_utc", "available_at_utc", "availability_method"],
+    "source_available_at_utc_nullability": {
+      "verified_provider_publication": "required UTC timestamp",
+      "contemporaneous_capture_with_attested_utc_clock": "must be null; never copy retrieved_at_utc or use an unverified provider timestamp"
+    },
+    "available_at_semantics": "for verified_provider_publication use the verified provider publication timestamp for the exact source vintage; for contemporaneous_capture_with_attested_utc_clock use retrieved_at_utc only when capture occurred at or before issue_time_utc; never derive availability from event_time_utc, valid_time, or a later backfill retrieval",
+    "issue_time_gate": "every source record contributing to a predictor must have available_at_utc <= issue_time_utc",
+    "derived_feature_gate": "maximum available_at_utc among contributing records must be <= issue_time_utc",
+    "operational_evidence_methods": ["verified_provider_publication", "contemporaneous_capture_with_attested_utc_clock"],
+    "method_rules": {
+      "verified_provider_publication": "available_at_utc equals the verified publication timestamp for this exact source vintage",
+      "contemporaneous_capture_with_attested_utc_clock": "source_available_at_utc is null; available_at_utc equals retrieved_at_utc and the capture-time UTC clock attestation hash is pinned; capture must be no later than issue_time_utc"
+    },
+    "receipt_only_rule": "receipt without verified provider-publication evidence is operationally usable only as contemporaneous_capture_with_attested_utc_clock when the exact vintage was captured by issue_time_utc; otherwise mark retrospective_assumed and do not use for operational training or scoring",
+    "historical_weather_sources": "pin source manifest, source vintage, raw response hash, normalized artifact hash, location/grid mapping and availability method separately from the forecast source",
+    "forecast_source": "pin forecast source vintage, run initialization, response receipt time, response hash, normalized hourly artifact hash and provider-publication verification status",
+    "fire_history_source": "pin FIRMS source snapshot, event/acquisition time, source availability, retrieval time, spatial mapping and raw/artifact hashes; detections must already be available by issue time",
+    "output_provenance": {
+      "field": "availability_provenance",
+      "components": ["gold", "historical_weather", "forecast_weather", "fire_history"],
+      "component_fields": ["availability_method", "coverage_status", "component_available_at_utc", "attestation_sha256", "contributing_record_count", "max_source_available_at_utc", "max_retrieved_at_utc", "max_available_at_utc"],
+      "component_available_at_semantics": "component_available_at_utc is source-vintage-level provenance and may include noncontributing records; only max_available_at_utc across contributing records gates derived predictors, while independently trusted as-of evidence remains required",
+      "empty_contributor_maxima": "null; keep component identity, availability evidence and attestation pinned",
+      "unknown_source_publication_maximum": "null for capture-only records when provider publication time is unknown"
+    },
+    "retrospective_replay": "if source publication-time evidence is absent, set source_asof_status=retrospective_assumed; never use that status to claim operational availability"
+  },
+  "composite_snapshot": {
+    "field": "feature_snapshot_id",
+    "algorithm": "sha256_domain_separated_v1",
+    "domain_separator": "wildfire-combined-v2-feature-snapshot-v1\n",
+    "canonicalization": "Serialize the payload as UTF-8 JSON with sorted object keys, separators (comma, colon), ensure_ascii=false, and no NaN/Infinity; timestamps are UTC ISO-8601 ending in Z; component digests are lowercase 64-character SHA-256 hex. Prefix the domain separator bytes before hashing.",
+    "payload_fields": [
+      "contract_id", "feature_contract_sha256", "issue_time_utc", "components"
+    ],
+    "component_hash_fields": [
+      "source_vintage_id", "source_manifest_sha256", "forecast_artifact_sha256",
+      "historical_weather_vintage_id", "historical_weather_manifest_sha256",
+      "historical_weather_artifact_sha256", "fire_history_vintage_id",
+      "fire_history_manifest_sha256", "fire_history_artifact_sha256", "gold_run_id",
+      "gold_manifest_sha256", "gold_grid_sha256"
+    ],
+    "output_format": "lowercase 64-character SHA-256 hex",
+    "keep_component_ids": ["source_vintage_id", "historical_weather_vintage_id", "fire_history_vintage_id", "gold_run_id"],
+    "no_source_substitution": true
+  },
+  "component_evidence_interface": {
+    "common_required_fields": [
+      "status", "presence", "integrity", "asof", "coverage",
+      "source_id", "manifest_sha256", "artifact_sha256",
+      "availability_method", "available_at_utc", "attestation_sha256"
+    ],
+    "state_dimensions": {
+      "presence": ["absent", "present"],
+      "integrity": ["not_checked", "verified", "invalid"],
+      "asof": ["unproven", "ineligible", "eligible"],
+      "coverage": ["not_evaluated", "complete", "incomplete"]
+    },
+    "feature_table_gate": "all component bundles must be present, integrity-verified and asof-eligible; coverage may be incomplete only for weather/FIRMS and then affected predictors become insufficient_data",
+    "retrospective_policy": "integrity-verified but asof-ineligible or unproven inputs remain research-only and cannot produce a prospective feature table",
+    "missing_bundle_policy": "absent, invalid, or unverifiable component bundles block feature-table creation; never replace missing input with zero",
+    "required_status": "verified only after confined-path, manifest, artifact size/hash, schema, and source-as-of checks pass",
+    "verified_provider_publication_evidence": ["publication_time_verified=true"],
+    "contemporaneous_capture_evidence": [
+      "clock_attestation_verified=true", "attestation_sha256 pins the UTC clock evidence"
+    ],
+    "forecast_fields": ["issue_time_utc"],
+    "historical_weather_fields": ["coverage_start_utc", "coverage_end_exclusive_utc"],
+    "gold_fields": [
+      "grid_version", "crs", "forest_threshold", "grid_origin_x_m",
+      "grid_origin_y_m", "grid_size_m", "eligible_grid_count",
+      "eligible_grid_mapping_sha256", "static_layer_release_upper_bound_utc",
+      "static_layer_asof_status"
+    ],
+    "gold_release_time_rule": "static_layer_release_upper_bound_utc must conservatively bound the latest release time of every static source used by the eligible grid; date-only release evidence maps to 00:00:00Z on the following calendar day; issue_time_utc must be no earlier than this bound",
+    "gold_mapping_hash": {
+      "algorithm": "sha256_canonical_json_v1",
+      "payload": "grid_version, forest_threshold, grid_definition {origin_x_m, origin_y_m, size_m}, and eligible_cells sorted by grid_id/ix/iy; each cell contains grid_id, weather_grid_id, ix, and iy",
+      "canonicalization": "UTF-8 JSON, sorted object keys, separators (comma, colon), ensure_ascii=false, allow_nan=false",
+      "output": "lowercase 64-character SHA-256 hex"
+    },
+    "fire_history_fields": [
+      "coverage_start_utc", "coverage_end_exclusive_utc",
+      "snapshot_complete_for_region_and_window"
+    ],
+    "source_evidence_is_not_self_attestation": "status=verified and integrity/asof state values must be returned by a manifest/artifact and availability-evidence verifier; caller-supplied status/booleans without verified hashes and trusted availability records are insufficient"
+  },
+  "local_bundle_manifest_interface": {
+    "schema_version": 1,
+    "component_kinds": ["historical_weather", "fire_history"],
+    "component_roots": {
+      "forecast": "data/wildfire_refresh/operational_sources",
+      "historical_weather": "data/wildfire_refresh/operational_weather_history",
+      "fire_history": "data/wildfire_refresh/operational_fire_history",
+      "gold": "data/wildfire_risk"
+    },
+    "forecast_archive_interface": {
+      "schema_version": 2,
+      "complete_status": "complete",
+      "normalized_artifact_path": "silver/weather_hourly.parquet",
+          "row_availability_fields": ["source_available_at_utc", "retrieved_at_utc", "available_at_utc", "availability_method"],
+          "manifest_availability_method_must_match_rows": true,
+          "unsupported_receipt_method": "first_successful_local_response_received_at_utc is rejected with integrity=invalid and asof=unproven; never copy receipt time into source_available_at_utc or claim an attested capture clock",
+      "gold_reference_required_fields": ["gold_run_id"],
+      "gold_run_id_must_match_explicit_gold_pin": true,
+      "receipt_only_or_unverified_publication": "asof=unproven; never promote from a local receipt or manifest boolean"
+    },
+    "failed_archive_interface": {
+      "schema_version": 1,
+      "failed_status": "failed",
+      "use_rule": "record failure only; no feature input or source completeness claim"
+    },
+    "gold_grid_validation": {
+      "required_columns": ["grid_id", "grid_version", "weather_grid_id", "ix", "iy", "grid_origin_x_m", "grid_origin_y_m", "spatial_resolution_m", "forest_fraction", "elevation_center_m", "slope_estimate_deg", "center_lat", "center_lon", "forest_valid_pixels", "forest_treecover_pixels", "forest_coverage_status"],
+      "row_invariants": ["grid_id unique and non-empty", "(ix, iy) unique and integer-valued", "grid origin and cell size match the pinned grid manifest", "grid_version equals pinned grid version", "weather_grid_id non-empty", "elevation/slope/coordinates finite", "non-null forest_fraction in [0,1]", "slope_estimate_deg in [0,90]", "latitude in [-90,90]", "longitude in [-180,180]", "valid/treecover pixel counts are non-negative integers with treecover <= valid", "valid_pixels status requires positive valid count and forest_fraction equals treecover/valid", "null forest_fraction requires no_valid_classified_pixel and both pixel counts zero; never impute null"],
+      "eligible_rule": "non-null forest_fraction >= forest_threshold; null mask rows are excluded and mark Gold coverage incomplete",
+      "candidate_count_rule": "scanned row count must equal manifest grid.candidate_cells",
+      "coverage_scope": "all candidate cells listed by the pinned Gold manifest; not an external geographic completeness claim",
+      "eligible_count_rule": "recomputed row count must equal manifest grid.forest_eligible_cells",
+      "mapping_hash_contract": "gold_spatial_weather_mapping_hash_v2",
+      "mapping_hash_payload": "grid_version, forest_threshold, grid_definition {origin_x_m, origin_y_m, size_m}, and eligible_cells sorted by grid_id/ix/iy; each cell contains grid_id, weather_grid_id, ix, and iy",
+      "maximum_rows_scanned": 100000
+    },
+    "required_top_level_fields": ["schema_version", "bundle_id", "component_kind", "status", "artifacts", "availability", "coverage"],
+    "status_values": ["complete", "incomplete"],
+    "artifact_fields": ["role", "path", "format", "sha256", "bytes", "row_count"],
+    "artifact_roles": {
+      "historical_weather": "normalized_hourly_weather",
+      "fire_history": "normalized_fire_history"
+    },
+    "artifact_format": "parquet",
+    "coverage_fields": {
+      "historical_weather": ["status", "coverage_start_utc", "coverage_end_exclusive_utc"],
+      "fire_history": ["status", "coverage_start_utc", "coverage_end_exclusive_utc", "snapshot_complete_for_region_and_window"]
+    },
+    "availability_fields": ["availability_method", "source_available_at_utc", "retrieved_at_utc", "available_at_utc", "attestation_path", "attestation_sha256"],
+    "availability_field_nullability": {
+      "source_available_at_utc": {
+        "verified_provider_publication": "required UTC timestamp",
+        "contemporaneous_capture_with_attested_utc_clock": "must be null"
+      }
+    },
+    "availability_rule": "artifact and attestation hashes establish integrity only; source_available_at_utc is null for capture-only records; asof remains unproven until a separately trusted verifier validates publication or contemporaneous clock evidence",
+    "path_rule": "artifact and attestation paths are relative to the component bundle directory and cannot contain absolute paths, drive prefixes, dot segments, symlinks or reparse points"
+  },
+  "readiness_and_missingness": {
+    "metadata_only_fields": ["weather_coverage_24h", "weather_coverage_7d", "fire_source_status", "missing_features", "availability_method", "availability_provenance", "source_asof_status"],
+    "weather_coverage_minimum_percent": 90,
+    "historical_weather_coverage_denominator": {
+      "prev24h": "24 expected hourly valid_time samples",
+      "prev7d": "168 expected hourly valid_time samples",
+      "calculation": "100 * distinct finite expected hourly samples / expected hourly samples; evaluate each required variable separately before the aggregate window is eligible",
+      "daily_only_sources": "do not claim hourly coverage; mark coverage insufficient and block this v2 feature window"
+    },
+    "target_forecast_hour_count": 24,
+    "forecast_hour_completeness": {
+      "valid_time_set": "exactly 24 unique contiguous UTC timestamps issue_time_utc + 0h through issue_time_utc + 23h; no gaps, duplicates, or timestamps outside [issue_time_utc, issue_time_utc + 24h)",
+      "required_hourly_variables": ["temperature_2m_c", "relative_humidity_2m_pct", "precipitation_mm", "wind_speed_10m_ms"],
+      "value_rule": "each required variable must be finite and non-null for all 24 timestamps; otherwise mark the affected cell insufficient_data or block on source-wide schema/integrity failure"
+    },
+    "missing_core_input_behavior": "For a pinned, verified but incomplete source, emit insufficient_data with a stable reason_code; a missing or unverifiable component bundle blocks feature-table creation; do not map missing precipitation, missing fire history or API failure to zero/low risk",
+    "imputation": "not used for the fixed 26-predictor combined-v2 schema: any required predictor that is missing or non-finite makes that row insufficient_data and excludes it from fitting/evaluation; never replace missing weather or fire-history values with zero. A future contract that permits imputation must define a new feature_contract_id/hash and fit every imputer on train only.",
+    "coverage_fields_are_predictors": false
+  },
+  "excluded_from_predictors": [
+    "grid_id", "issue_time_utc", "feature_snapshot_id", "source_vintage_id",
+    "historical_weather_vintage_id", "fire_history_vintage_id", "available_at_utc",
+    "source_available_at_utc", "retrieved_at_utc", "availability_method",
+    "weather_coverage_24h", "weather_coverage_7d", "fire_source_status",
+    "missing_features", "availability_provenance", "source_asof_status", "is_synthetic", "label_detection_any", "label_status",
+    "label_available_at_utc", "label_vintage_id", "target_start_utc", "target_end_exclusive_utc"
+  ],
+  "evaluation": {
+    "split_unit": "issue_time_utc; all cells from one issue time stay together and one feature_snapshot_id is permitted per issue time in the cohort",
+    "ordering": "chronological",
+    "partitions": ["train", "calibration", "validation", "test"],
+    "purge_cross_boundary_target_windows": true,
+    "cohort_integrity": {
+      "one_snapshot_per_issue_time": true,
+      "duplicate_grid_issue_rule": "reject the cohort if grid_id plus issue_time_utc occurs more than once, even under different feature_snapshot_id; never select duplicates based on labels",
+      "multiple_snapshot_rule": "reject an issue_time_utc when more than one feature_snapshot_id occurs in the cohort"
+    },
+    "threshold_selection": "validation only; never retune on heldout test",
+    "primary_metric": "average_precision",
+    "label_eligibility_rule": "train and evaluate only positive_settled or negative_settled labels that pass the pinned label-contract hash, maturity proof, source availability, and per-cell negative observation-opportunity proof; exclude unknown/pending labels",
+    "required_baselines": ["global_prevalence", "monthly_smoothed_prevalence"],
+    "baseline_definitions": {
+      "global_prevalence": "training-partition positive rate; evaluate without changing heldout class prevalence",
+      "monthly_smoothed_prevalence": "(month_positive_count + alpha * global_prevalence) / (month_row_count + alpha); choose and pin alpha using training data only; use global_prevalence when a month has no training support"
+    },
+    "required_model_candidates": ["lr", "rf"],
+    "optional_model_candidates": ["xgboost"],
+    "same_examples_and_label_definition_for_all_candidates_and_baselines": true,
+    "class_imbalance_handling": {
+      "class_weighting": "pin per model candidate and fit using training partition only",
+      "downsampling": "if used, apply only within training partition; never downsample calibration, validation or test",
+      "required_counts": ["original_train_positive_count", "original_train_negative_count", "sampled_train_positive_count", "sampled_train_negative_count", "pre_sampling_positive_negative_ratio", "post_sampling_positive_negative_ratio"],
+      "evaluation_prevalence": "preserve original class distribution"
+    },
+    "synthetic_examples": {
+      "allowed": false,
+      "row_requirement": "every training, calibration, validation, test and operational row must carry is_synthetic=false; reject missing, true, or unknown values"
+    },
+    "feature_stage_evaluation": {
+      "core_predictors": ["observed weather", "FIRMS fire history", "seasonality"],
+      "validation_gated_extensions": ["forecast weather", "forest_fraction", "elevation_center_m", "slope_estimate_deg"],
+      "same_eligible_examples_and_time_splits": true,
+      "candidate_schema_policy": "The ordered 26 predictors in this contract define one fixed feature schema. The builder must emit all 26 and the trainer/scorer must pin this exact schema hash; no subset may be trained or scored under the same contract.",
+      "promotion_rule": "Compare the core subset and validation-gated extension groups on identical eligible examples with criteria predeclared in the evaluation policy. Any selected subset or changed predictor set requires a new feature_contract_id, feature version, and hash before training or scoring; it cannot be promoted under this 26-predictor contract.",
+      "land_cover_group": "optional; evaluate only when present in the pinned source and freeze in a new feature schema"
+    },
+    "required_metrics": ["PR-AUC", "precision_at_validation_threshold", "recall_at_validation_threshold", "F1_at_validation_threshold", "confusion_matrix_at_validation_threshold", "Recall@5%", "mean_daily_alert_fraction", "coverage_and_support_by_month_and_season"],
+    "validation_alert_budget": {
+      "maximum_mean_daily_alert_fraction": 0.05,
+      "selection_partition": "validation only",
+      "selection_objective": "maximize recall among thresholds meeting the mean daily alert budget; break recall ties by choosing the higher threshold",
+      "is_per_issue_hard_cap": false,
+      "test_alert_fraction_rule": "report heldout alert fractions even when they exceed the validation budget; never retune on test",
+      "no_useful_threshold_behavior": "keep risk categories unpublished and report scores as research_only"
+    },
+    "optional_medium_threshold_policy": {
+      "enabled": false,
+      "maximum_mean_daily_alert_fraction": 0.20,
+      "requires_separate_validation_selection_and_policy_hash": true
+    },
+    "recall_at_5_percent_definition": {
+      "per_issue_ranking": "sort eligible cells by risk_score descending then grid_id ascending; select the first ceil(0.05 * eligible_cell_count) cells for each issue time",
+      "period_aggregation": "sum positives captured in selected cells across issue times divided by total settled positives across those issue times",
+      "zero_positive_issue": "report issue count separately; it contributes no denominator",
+      "required_counts": ["eligible_cell_count_per_issue", "selected_cell_count_per_issue", "positive_cell_count_per_issue", "captured_positive_count_per_issue"]
+    },
+    "baseline_comparison": "report heldout Average Precision and Recall@5% for both prevalence baselines and each model candidate on the identical heldout examples and settled-label definition",
+    "uncertainty": "estimate confidence intervals with weekly temporal block bootstrap when heldout support permits; report when not computable",
+    "thirty_day_pr_auc_support": {
+      "minimum_positive_rows": 20,
+      "below_minimum_status": "insufficient_evaluation_data"
+    },
+    "required_weather_block_comparison": {
+      "variants": ["trailing_weather_only", "forecast_weather_only", "combined_trailing_and_forecast_weather"],
+      "hold_non_weather_predictors_constant": true,
+      "same_eligible_examples_and_time_splits": true,
+      "primary_comparison_metric": "average_precision"
+    },
+    "probability_metrics_when_calibrated": ["Brier score", "reliability diagram"],
+    "required_ablation": "repeat evaluation without fire-history predictors on the same eligible vintage subset and report the no-detection-in-previous-7d subset",
+    "minimum_heldout_positive_rows": 100,
+    "minimum_heldout_negative_rows": 100,
+    "minimum_heldout_distinct_issue_times": 30,
+    "minimum_heldout_positive_issue_times": 10,
+    "minimum_heldout_negative_issue_times": 10,
+    "minimum_positive_season_coverage": ["wet", "dry"],
+    "minimum_negative_season_coverage": ["wet", "dry"],
+    "minimum_positive_issue_times_per_season": {"wet": 5, "dry": 5},
+    "minimum_negative_issue_times_per_season": {"wet": 5, "dry": 5},
+    "below_minimum_support_behavior": "label predictive evaluation exploratory_only; do not claim acceptance when positive, negative, independent issue-time, or wet/dry season support floors are unmet",
+    "unknown_label_policy": "exclude; never map unknown to zero"
+  },
+  "reproducibility": {
+    "required_run_metadata": [
+      "seed", "model_parameters_by_candidate", "feature_contract_id",
+      "feature_contract_sha256", "label_contract_id", "label_contract_sha256",
+      "source_component_manifest_sha256", "source_artifact_sha256",
+      "split_cutoffs_utc", "split_membership_sha256", "threshold_policy_id",
+      "threshold_policy_sha256", "code_commit_or_dirty_tree_sha256",
+      "code_file_sha256_by_path", "python_version", "installed_distribution_versions",
+      "training_row_order_sha256", "system_platform", "machine_architecture",
+      "blas_openmp_runtime_versions", "worker_thread_settings",
+      "model_artifact_sha256", "evaluation_report_sha256"
+    ],
+    "code_revision_rule": "Record the Git commit and dirty/clean state. For a dirty worktree, also pin a canonical diff SHA-256 and SHA-256 for every modified source file used by the run.",
+    "dependency_rule": "Record exact installed versions for every runtime and model dependency; requirements ranges alone are insufficient.",
+    "runtime_rule": "Record OS build, machine architecture, BLAS/OpenMP runtime versions, CPU count, and explicit worker/thread limits; claim bitwise reproducibility only when these match.",
+    "split_rule": "Persist frozen UTC cutoffs, issue-time group membership, purge result, and a SHA-256 of canonical split membership.",
+    "artifact_rule": "Persist SHA-256 and byte size for each source, candidate, model, calibration, threshold, and evaluation artifact."
+  },
+  "current_data_feasibility": {
+    "status": "blocked_for_prospective_use",
+    "local_historical_weather_artifact": "data/wildfire_risk/risk_2022_2025_20261030T183240Z_762904c1/silver/era5_daily.parquet",
+    "local_historical_weather_asof_status": "retrospective_assumed; operational_usable=false",
+    "local_forecast_archive_status": "one failed vintage; no complete response artifact",
+    "local_fire_history_asof_snapshot_status": "not_available",
+    "local_settled_label_bundle_status": "not_available; latest offline training preflight has zero settled label rows",
+    "local_verified_positive_observation_status": "not_verified_for_operational_labels",
+    "local_negative_observability_proof_status": "not_verified",
+    "local_mature_label_support_status": "not_established; positive test support across wet and dry seasons is unknown",
+    "local_training_preflight_evidence": "docs/evidence/offline_training_plan_preflight_20261103.json",
+    "readiness_evidence": {
+      "historical_weather_source_asof_verified": false,
+      "forecast_source_complete_and_asof_verified": false,
+      "fire_history_snapshot_asof_verified": false,
+      "settled_label_bundle_verified": false,
+      "positive_observation_proof_verified": false,
+      "negative_observation_opportunity_proof_verified": false,
+      "minimum_class_support_met": false
+    },
+    "scoring_training_allowed_from_current_inventory": false
+  }
+}
