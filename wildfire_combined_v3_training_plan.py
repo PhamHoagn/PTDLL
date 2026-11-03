@@ -1,10 +1,11 @@
 """Read-only readiness plan for the combined-v3 wildfire training cohort.
 
-This command connects the local source-binding diagnostic, candidate inventory,
-split/purge and contract checks into one read-only report. It never reads label
-Parquet, invokes a trainer, scores a model, writes project artifacts, or
-promotes a caller claim into trusted evidence. Interpreter bytecode generation
-is disabled by the CLI.
+This command connects local source-binding and settled-label integrity
+diagnostics, candidate inventory, split/purge and contract checks into one
+read-only report. It may hash declared label artifact bytes, but never decodes
+label/proof Parquet rows, invokes a trainer, scores a model, writes project
+artifacts, or promotes a caller claim into trusted evidence. Interpreter
+bytecode generation is disabled by the CLI.
 """
 from __future__ import annotations
 
@@ -125,6 +126,7 @@ def _contract_result() -> tuple[dict[str, Any] | None, dict[str, Any] | None,
     feature, policy, cohort = values
     try:
         label_contract, label_contract_hash = _read_contract(LABEL_CONTRACT_PATH)
+        hashes["label"] = label_contract_hash
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError, RecursionError):
         label_contract = None
         label_contract_hash = None
@@ -493,12 +495,114 @@ def _validate_source_verification_result(
     }
 
 
+def _validate_settled_label_verification_result(
+    result: Any,
+    module: Any,
+    verifier_record: dict[str, Any] | None,
+    contract_hashes: dict[str, str],
+) -> dict[str, Any]:
+    errors: list[str] = []
+    if not isinstance(result, dict):
+        return {"status": "invalid", "valid": False,
+                "blockers": ["settled_label_verification_result_not_object"]}
+    if result.get("schema_version") != 1 or result.get("verifier_id") != (
+            EXPECTED_VERIFIER_IDS["settled_label_verifier"]):
+        errors.append("settled_label_verification_identity_invalid")
+    expected_code_sha256 = (
+        verifier_record.get("code_sha256")
+        if isinstance(verifier_record, dict) else None
+    )
+    if (not isinstance(expected_code_sha256, str)
+            or result.get("verifier_code_sha256") != expected_code_sha256):
+        errors.append("settled_label_verification_code_binding_invalid")
+    expected_contracts = {
+        name: contract_hashes.get(name)
+        for name in ("feature", "label", "policy", "cohort")
+    }
+    if result.get("contract_hashes") != expected_contracts:
+        errors.append("settled_label_verification_contract_binding_invalid")
+    status = result.get("status")
+    if status not in {"blocked", "computed_unverified"}:
+        errors.append("settled_label_verification_status_invalid")
+    blockers = result.get("blockers")
+    if not isinstance(blockers, list) or any(not isinstance(item, str) for item in blockers):
+        errors.append("settled_label_verification_blockers_invalid")
+        blockers = []
+    execution = result.get("execution")
+    if not isinstance(execution, dict):
+        errors.append("settled_label_verification_execution_missing")
+    else:
+        for key in (
+            "label_rows_read", "proof_rows_read", "provider_requests_performed",
+            "network_requests_performed", "writes_performed", "training_invoked",
+            "scoring_invoked",
+        ):
+            if execution.get(key) is not False:
+                errors.append(f"settled_label_verification_boundary_invalid:{key}")
+        for key in (
+            "bundle_manifests_read", "label_artifact_bytes_read",
+            "candidate_label_crosswalk_invoked",
+        ):
+            if type(execution.get(key)) is not bool:
+                errors.append(f"settled_label_verification_execution_flag_invalid:{key}")
+        scanned_bytes = execution.get("bundle_related_bytes_read")
+        if (type(scanned_bytes) is not int or scanned_bytes < 0
+                or scanned_bytes > module.MAX_LABEL_SCAN_BYTES):
+            errors.append("settled_label_verification_scan_byte_budget_invalid")
+    for key in (
+        "labels_verified", "maturity_verified", "opportunity_verified",
+        "candidate_label_coverage_verified", "feature_table_authorized",
+        "training_authorized", "scoring_authorized",
+    ):
+        if result.get(key) is not False:
+            errors.append(f"settled_label_verification_claim_must_remain_false:{key}")
+    if result.get("integrity_only") is not True:
+        errors.append("settled_label_verification_integrity_scope_invalid")
+    if status == "computed_unverified":
+        bundles = result.get("bundles")
+        if (not isinstance(bundles, list) or not bundles
+                or any(not isinstance(item, dict)
+                       or item.get("status") != "computed_unverified"
+                       for item in bundles)):
+            errors.append("settled_label_computed_state_inconsistent")
+    try:
+        payload = dict(result)
+        claimed_result_sha256 = payload.pop("result_sha256", None)
+        canonical = json.dumps(
+            payload, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+        actual_result_sha256 = hashlib.sha256(
+            module.RESULT_DOMAIN + canonical
+        ).hexdigest()
+    except (AttributeError, TypeError, ValueError):
+        claimed_result_sha256 = None
+        actual_result_sha256 = None
+    if (not isinstance(claimed_result_sha256, str)
+            or not SHA256_RE.fullmatch(claimed_result_sha256)
+            or claimed_result_sha256 != actual_result_sha256):
+        errors.append("settled_label_verification_result_hash_invalid")
+    errors = list(dict.fromkeys(errors))
+    return {
+        "status": "valid" if not errors else "invalid",
+        "valid": not errors,
+        "result_status": status,
+        "result_sha256": result.get("result_sha256"),
+        "blocker_count": len(blockers),
+        "blockers": errors,
+        "hash_is_integrity_only_not_authenticity": True,
+    }
+
+
 def create_plan() -> dict[str, Any]:
     """Return current local readiness without opening a training/scoring path."""
     blockers: list[str] = []
     feature, policy, cohort, contract_hashes, contract_blockers = _contract_result()
     blockers.extend(contract_blockers)
     source_verifier = None
+    settled_label_verifier = None
+    settled_label_verifier_record = None
+    crosswalk_validator = None
     split_purge = None
     local_inventory: dict[str, Any] | None = None
     split_result: dict[str, Any] | None = None
@@ -508,6 +612,9 @@ def create_plan() -> dict[str, Any]:
     source_verification_audit: dict[str, Any] | None = None
     source_verifier_invocation_attempted = False
     source_verifier_record: dict[str, Any] | None = None
+    settled_label_verifier_invocation_attempted = False
+    settled_label_verification: dict[str, Any] | None = None
+    settled_label_verification_audit: dict[str, Any] | None = None
 
     if cohort is not None:
         pins = cohort.get("trusted_verifiers")
@@ -540,6 +647,7 @@ def create_plan() -> dict[str, Any]:
                 blockers.append(f"{key}_not_approved_active")
             if key in {
                 "source_asof_and_completeness_verifier",
+                "settled_label_verifier",
                 "chronological_split_and_target_purge_verifier",
             }:
                 module, module_error = _load_pinned_module(record, key)
@@ -548,6 +656,9 @@ def create_plan() -> dict[str, Any]:
                 elif key == "source_asof_and_completeness_verifier":
                     source_verifier = module
                     source_verifier_record = record
+                elif key == "settled_label_verifier":
+                    settled_label_verifier = module
+                    settled_label_verifier_record = record
                 else:
                     split_purge = module
         adapter = cohort.get("candidate_label_crosswalk_adapter")
@@ -582,6 +693,16 @@ def create_plan() -> dict[str, Any]:
             blockers.append(adapter_error)
         elif not adapter_activation_approved:
             blockers.append("candidate_label_crosswalk_adapter_not_approved_active")
+        if adapter_record is not None and adapter_error is None:
+            adapter_module, adapter_module_error = _load_pinned_module(
+                adapter_record, "candidate_label_crosswalk_adapter",
+            )
+            if adapter_module_error:
+                blockers.append(adapter_module_error)
+            elif callable(getattr(adapter_module, "validate_candidate_label_crosswalk", None)):
+                crosswalk_validator = adapter_module.validate_candidate_label_crosswalk
+            else:
+                blockers.append("candidate_label_crosswalk_validator_entrypoint_missing")
 
     try:
         if source_verifier is None:
@@ -688,6 +809,36 @@ def create_plan() -> dict[str, Any]:
         blockers.append("v3_settled_label_bundle_missing")
     else:
         blockers.append("v3_settled_label_bundle_not_verified")
+    if settled_label_verifier is None:
+        blockers.append("v3_settled_label_verifier_unavailable")
+    else:
+        settled_label_verifier_invocation_attempted = True
+        settled_label_verification = settled_label_verifier.verify_local_settled_label_bundles(
+            expected_verifier_code_sha256=(
+                settled_label_verifier_record.get("code_sha256")
+                if isinstance(settled_label_verifier_record, dict) else ""
+            ),
+            expected_contract_hashes={
+                name: contract_hashes.get(name)
+                for name in ("feature", "label", "policy", "cohort")
+            },
+            crosswalk_validator=crosswalk_validator,
+        )
+        settled_label_verification_audit = _validate_settled_label_verification_result(
+            settled_label_verification,
+            settled_label_verifier,
+            settled_label_verifier_record,
+            contract_hashes,
+        )
+        if settled_label_verification_audit.get("valid") is not True:
+            blockers.append("v3_settled_label_verification_receipt_invalid")
+        if settled_label_verification_audit.get("result_status") != "computed_unverified":
+            blockers.append("v3_settled_label_bundle_verification_not_computed")
+        result_blockers = settled_label_verification.get("blockers")
+        if isinstance(result_blockers, list):
+            blockers.extend(
+                item for item in result_blockers if isinstance(item, str)
+            )
     blockers.extend([
         "v3_settled_label_maturity_and_opportunity_proofs_not_verified",
         "v3_candidate_label_adapter_not_integrated_with_trainer",
@@ -736,6 +887,8 @@ def create_plan() -> dict[str, Any]:
         "candidate_issue_group_count": candidate_count,
         "split_purge_result": split_result,
         "settled_label_bundle_inventory": labels,
+        "settled_label_verification": settled_label_verification,
+        "settled_label_verification_receipt_audit": settled_label_verification_audit,
         "acceptance": {
             "source_asof_verified": False,
             "candidate_inventory_completeness_verified": False,
@@ -760,6 +913,31 @@ def create_plan() -> dict[str, Any]:
                 isinstance(source_verification, dict)
                 and isinstance(source_verification.get("execution"), dict)
                 and source_verification["execution"].get("source_rows_scanned") is True
+            ),
+            "settled_label_verifier_invocation_attempted": (
+                settled_label_verifier_invocation_attempted
+            ),
+            "settled_label_verifier_invoked": settled_label_verification is not None,
+            "label_bundle_manifests_read": bool(
+                isinstance(settled_label_verification, dict)
+                and isinstance(settled_label_verification.get("execution"), dict)
+                and settled_label_verification["execution"].get(
+                    "bundle_manifests_read"
+                ) is True
+            ),
+            "label_artifact_bytes_read": bool(
+                isinstance(settled_label_verification, dict)
+                and isinstance(settled_label_verification.get("execution"), dict)
+                and settled_label_verification["execution"].get(
+                    "label_artifact_bytes_read"
+                ) is True
+            ),
+            "candidate_label_crosswalk_invoked": bool(
+                isinstance(settled_label_verification, dict)
+                and isinstance(settled_label_verification.get("execution"), dict)
+                and settled_label_verification["execution"].get(
+                    "candidate_label_crosswalk_invoked"
+                ) is True
             ),
             "trainer_invoked": False,
             "model_deserialized": False,

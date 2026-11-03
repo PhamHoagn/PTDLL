@@ -105,6 +105,12 @@
     "status": "design_only",
     "bundle_root": "data/wildfire_refresh/operational_settled_labels_v3/<bundle_id>",
     "immutable_after_publish": true,
+    "manifest_lifecycle": {
+      "complete_status_requires_all_declared_artifact_hashes": true,
+      "labels_assigned": true,
+      "training_ready": false,
+      "meaning": "bundle presence and byte integrity do not establish label, proof, source, or cohort verification"
+    },
     "manifest_required_pins": [
       "feature_contract_id",
       "feature_contract_sha256",
@@ -232,7 +238,7 @@
     "source_asof_and_completeness_verifier": {
       "verifier_id": "wildfire_combined_v3_source_asof_completeness_verifier",
       "code_path": "wildfire_combined_v3_source_verifier.py",
-      "code_sha256": "f15600eb1f8f7aadb37ed11877213c2693275b0e47f8329c877678306c4a2f9e",
+      "code_sha256": "bd2068a73f3c7038819611e501022f8139f35f6d96513b169ce2e0494a58058b",
       "activation": "local_diagnostic_only",
       "dependency_pins": {
         "wildfire_prospective_contracts": {
@@ -262,10 +268,16 @@
       }
     },
     "settled_label_verifier": {
-      "verifier_id": null,
-      "code_path": null,
-      "code_sha256": null,
-      "activation": "blocked_until_issue_scoped_outcome_and_proof_lineage_is_independently_verified"
+      "verifier_id": "wildfire_combined_v3_settled_label_verifier",
+      "code_path": "wildfire_combined_v3_settled_label_verifier.py",
+      "code_sha256": "4c7c96dde5611478dada3a1344d74530d848839677c93d1d128e611c9a4ab0d4",
+      "activation": "local_diagnostic_only",
+      "scope": "bounded local manifest, artifact-hash, source-copy, and crosswalk diagnostics; no Parquet row validation or training authorization",
+      "scan_limits": {
+        "label_and_copied_source_bytes_per_invocation": 8589934592,
+        "candidate_inventory_bytes_per_crosswalk_invocation": 4294967296,
+        "multiple_bundles": "block_before_bundle_artifact_read"
+      }
     },
     "candidate_issue_inventory_verifier": {
       "verifier_id": "wildfire_combined_v3_local_candidate_inventory_reader",
@@ -374,7 +386,7 @@
     "verifier_id": "wildfire_combined_v3_candidate_label_crosswalk_validator",
     "code_path": "wildfire_combined_v3_candidate_label_crosswalk.py",
     "code_sha256": "a25a317513956a71991fed244f69851c212a494012e1ba5be6ca6c62329e5bca",
-    "activation": "blocked_until_source_and_settled_label_verifiers_are_reviewed_and_pinned",
+    "activation": "local_diagnostic_only",
     "result_status": "computed_only",
     "crosswalk_artifact_payload": {
       "schema_version": 1,
