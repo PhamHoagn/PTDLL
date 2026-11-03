@@ -115,6 +115,24 @@
     "reliability_diagram_when_calibrated",
     "support_and_coverage_by_month_and_season"
   ],
+  "recall_at_5_percent_definition": {
+    "per_issue_ranking": "sort eligible cells with finite risk_score by risk_score descending then grid_id ascending; select the first ceil(0.05 * eligible_cell_count) scored cells for each issue time; if fewer eligible cells have finite risk_score than this k, select every scored eligible cell; report selected count and actual fraction",
+    "period_aggregation": "sum positives captured in selected cells across issue times divided by total settled positives across those issue times",
+    "zero_positive_issue": "report issue count separately; it contributes no denominator",
+    "unscored_eligible_positive_rule": "eligible_cell_count includes eligible cells without a finite risk_score; any settled positive in an unscored eligible cell remains in the period denominator and counts as not captured",
+    "actual_selected_fraction_definition": "selected_cell_count_per_issue divided by eligible_cell_count_per_issue; denominator includes eligible cells without a finite risk_score",
+    "report": [
+      "eligible_cell_count_per_issue",
+      "top_k_cell_count_by_issue_time",
+      "positive_cell_count_per_issue",
+      "captured_positive_count_per_issue",
+      "unscored_eligible_positive_count_per_issue",
+      "actual_selected_fraction_by_issue_time",
+      "scored_eligible_cell_count_per_issue"
+    ],
+    "illustrative_arithmetic_example": "if an issue time has 46 eligible cells, ceil(0.05 * 46) = 3 selected cells and the realized fraction is 3 / 46 = 6.52%; this is arithmetic illustration, not a current cohort count",
+    "distinction": "This ranking metric is separate from the period-mean alert-fraction threshold policy and is not a per-issue hard cap."
+  },
   "required_comparisons": {
     "same_examples_and_issue_time_splits": true,
     "weather_variants": {

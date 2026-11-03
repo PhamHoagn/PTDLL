@@ -42,6 +42,7 @@ EXPECTED_VERIFIER_PATHS = {
     "candidate_label_crosswalk_adapter": (
         "wildfire_combined_v3_candidate_label_crosswalk.py"
     ),
+    "trainer_preflight_gate": "wildfire_combined_v3_training_gate.py",
 }
 EXPECTED_VERIFIER_IDS = {
     "source_asof_and_completeness_verifier": (
@@ -57,6 +58,7 @@ EXPECTED_VERIFIER_IDS = {
     "candidate_label_crosswalk_adapter": (
         "wildfire_combined_v3_candidate_label_crosswalk_validator"
     ),
+    "trainer_preflight_gate": "wildfire_combined_v3_trainer_preflight_gate",
 }
 MAX_CONTRACT_BYTES = 2 * 1024 * 1024
 MAX_LABEL_BUNDLE_ENTRIES = 2048
@@ -604,6 +606,7 @@ def create_plan() -> dict[str, Any]:
     settled_label_verifier_record = None
     crosswalk_validator = None
     split_purge = None
+    trainer_gate_module = None
     local_inventory: dict[str, Any] | None = None
     split_result: dict[str, Any] | None = None
     verifier_pins: dict[str, Any] = {}
@@ -703,6 +706,59 @@ def create_plan() -> dict[str, Any]:
                 crosswalk_validator = adapter_module.validate_candidate_label_crosswalk
             else:
                 blockers.append("candidate_label_crosswalk_validator_entrypoint_missing")
+
+        training_gate_contract = cohort.get("training_gate")
+        raw_preflight_gate = (
+            training_gate_contract.get("preflight_gate")
+            if isinstance(training_gate_contract, dict) else None
+        )
+        preflight_gate_record = None
+        if isinstance(raw_preflight_gate, dict):
+            preflight_gate_record = {
+                "verifier_id": raw_preflight_gate.get("gate_id"),
+                "code_path": raw_preflight_gate.get("code_path"),
+                "code_sha256": raw_preflight_gate.get("code_sha256"),
+                "activation": raw_preflight_gate.get("activation"),
+            }
+        preflight_gate_record, preflight_gate_error = _verify_code_record(
+            preflight_gate_record, "trainer_preflight_gate",
+        )
+        verifier_pins["trainer_preflight_gate"] = {
+            "verifier_id": (
+                preflight_gate_record.get("verifier_id")
+                if preflight_gate_record else None
+            ),
+            "code_path": (
+                preflight_gate_record.get("code_path")
+                if preflight_gate_record else None
+            ),
+            "code_sha256": (
+                preflight_gate_record.get("code_sha256")
+                if preflight_gate_record else None
+            ),
+            "activation": (
+                preflight_gate_record.get("activation")
+                if preflight_gate_record else None
+            ),
+            "source_file_hash_matches": (
+                preflight_gate_error is None and preflight_gate_record is not None
+            ),
+            "activation_approved": False,
+            "authorization_capability": False,
+        }
+        if preflight_gate_error:
+            blockers.append(preflight_gate_error)
+        elif preflight_gate_record is not None:
+            trainer_gate_module, gate_module_error = _load_pinned_module(
+                preflight_gate_record, "trainer_preflight_gate",
+            )
+            if gate_module_error:
+                blockers.append(gate_module_error)
+            elif not callable(getattr(
+                trainer_gate_module, "evaluate_training_readiness", None
+            )):
+                trainer_gate_module = None
+                blockers.append("trainer_preflight_gate_entrypoint_missing")
 
     try:
         if source_verifier is None:
@@ -849,7 +905,7 @@ def create_plan() -> dict[str, Any]:
     feature_id = (
         feature.get("contract_id") if isinstance(feature, dict) else None
     )
-    return {
+    result = {
         "schema_version": 1,
         "command": "combined-v3-training-plan",
         "planner_id": PLANNER_ID,
@@ -907,6 +963,11 @@ def create_plan() -> dict[str, Any]:
         "execution": {
             "label_rows_read": False,
             "proof_rows_read": False,
+            "row_read_provenance": {
+                "label_rows": None,
+                "proof_rows": None,
+            },
+            "row_read_receipt_audits": {},
             "source_verifier_invocation_attempted": source_verifier_invocation_attempted,
             "source_verifier_invoked": source_verification is not None,
             "source_rows_scanned": bool(
@@ -947,6 +1008,60 @@ def create_plan() -> dict[str, Any]:
             "writes_performed": False,
         },
     }
+    if trainer_gate_module is None:
+        result["trainer_gate"] = {
+            "schema_version": 1,
+            "gate_id": EXPECTED_VERIFIER_IDS["trainer_preflight_gate"],
+            "status": "blocked",
+            "blockers": ["trainer_preflight_gate_not_loaded_from_pinned_code"],
+            "training_authorized": False,
+            "trainer_invocation_allowed": False,
+            "scoring_authorized": False,
+            "execution_disabled": True,
+        }
+    else:
+        try:
+            result["trainer_gate"] = (
+                trainer_gate_module.evaluate_training_readiness(
+                    result, policy, cohort,
+                )
+            )
+        except Exception as error:
+            result["trainer_gate"] = {
+                "schema_version": 1,
+                "gate_id": EXPECTED_VERIFIER_IDS["trainer_preflight_gate"],
+                "status": "blocked_diagnostic_only",
+                "blockers": [
+                    f"trainer_preflight_gate_evaluation_failed:{type(error).__name__}"
+                ],
+                "training_authorized": False,
+                "trainer_invocation_allowed": False,
+                "scoring_authorized": False,
+                "execution_disabled": True,
+            }
+    gate_report = result.get("trainer_gate")
+    gate_blockers = gate_report.get("blockers") if isinstance(gate_report, dict) else None
+    if not isinstance(gate_blockers, list):
+        gate_blockers = ["trainer_preflight_gate_result_invalid"]
+        result["trainer_gate"] = {
+            "schema_version": 1,
+            "gate_id": EXPECTED_VERIFIER_IDS["trainer_preflight_gate"],
+            "status": "blocked",
+            "blockers": gate_blockers,
+            "training_authorized": False,
+            "trainer_invocation_allowed": False,
+            "scoring_authorized": False,
+            "execution_disabled": True,
+        }
+    result["trainer_gate"]["blocker_count"] = len(gate_blockers)
+    merged_blockers = list(blockers)
+    if gate_blockers:
+        merged_blockers.append("trainer_preflight_gate_blocked")
+    result["blockers"] = list(dict.fromkeys(merged_blockers))
+    result["status"] = (
+        "blocked" if result["blockers"] else "readiness_computed_execution_disabled"
+    )
+    return result
 
 
 def main() -> int:

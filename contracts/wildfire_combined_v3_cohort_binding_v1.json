@@ -14,7 +14,7 @@
     "label_semantics_contract_id": "firms_matured_cell_window_event_24h_v1",
     "label_semantics_contract_sha256": "7b506ea00eab8d7f943eaddb114aa39e4867cd84a8eef7ca24a023fbe67a7414",
     "evaluation_policy_id": "operational_wildfire_evaluation_policy_v3",
-    "evaluation_policy_sha256": "526f75d87247876fd48090d2c90d0da7f4abc2d734dffa438c48ceae96606d46"
+    "evaluation_policy_sha256": "9e9d7672b8588a725975c6cad4df2a89ad2c67a4692a22a745f2840dca9808fc"
   },
   "cohort": {
     "scope": "one immutable training or evaluation cohort",
@@ -432,6 +432,37 @@
   },
   "training_gate": {
     "trainer_integration_status": "not_implemented",
+    "preflight_gate": {
+      "gate_id": "wildfire_combined_v3_trainer_preflight_gate",
+      "code_path": "wildfire_combined_v3_training_gate.py",
+      "code_sha256": "bba951439735558404d2f12385534e42e15c31937f557c05dd53e6b592a39387",
+      "activation": "local_diagnostic_only",
+      "training_authorization_capability": false,
+      "scope": "checks trusted source, candidate, split, settled-label and proof gates; never authorizes or invokes a trainer",
+      "row_read_provenance": {
+        "allowed_reader_verifier_ids": {
+          "label_rows": null,
+          "proof_rows": null
+        },
+        "required_for_any_label_or_proof_row_read": [
+          "reader_verifier_id",
+          "reader_code_sha256",
+          "reader_result_sha256"
+        ],
+        "reader_must_match": "the non-null verifier ID allowed for that read role and its approved_active pin in the current preflight",
+        "receipt_audit_map_field": "execution.row_read_receipt_audits keyed by reader_verifier_id",
+        "receipt_must_bind": [
+          "verifier_id",
+          "verifier_code_sha256",
+          "result_status",
+          "result_sha256",
+          "status"
+        ],
+        "receipt_result_status_required": "verified",
+        "receipt_status_required": "valid",
+        "current_diagnostic_reader_scope": "no label or proof rows are read"
+      }
+    },
     "imputer_fit_activation_rule": "allow fit/apply only after a reviewed candidate-label adapter invokes and validates pinned source and settled-label verifier receipts; caller-supplied status strings and hash-shaped values alone are insufficient",
     "minimum_class_support_and_issue_time_support_required": true,
     "evaluation_policy_must_be_separately_approved": true,
