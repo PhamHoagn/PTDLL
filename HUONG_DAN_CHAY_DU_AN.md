@@ -2,8 +2,9 @@
 
 > Hướng đề tài mới từ 30/10/2026 là dự báo điểm nóng cháy theo ô lưới. Sau khi dịch vụ sẵn sàng, launcher mở [dashboard điểm nóng 24 giờ](http://127.0.0.1:3000/d/ptdll-wildfire-v1) nếu đã công bố. Xem [pipeline mới](docs/DU_BAO_CHAY_RUNG.md) để tạo dữ liệu/model/dự báo. Phần hướng dẫn bên dưới giữ thao tác vận hành và các dashboard PM2.5 của giai đoạn trước.
 
-Cập nhật ngày 16/10/2026. Dự án đang ở `D:\PTDLL`. Hướng dẫn này dùng môi trường
-đã cài trên máy của bạn, không yêu cầu cài lại Python, Docker hay mở máy ảo riêng.
+Trạng thái hướng dẫn vận hành legacy: 31/10/2026. Dự án đang ở `D:\PTDLL`.
+Hướng dẫn này dùng môi trường đã cài trên máy và giữ các thao tác PM2.5/dashboard
+lịch sử; quy trình wildfire hiện hành nằm trong [README](README.md), [báo cáo điều phối](docs/BAO_CAO_DIEU_PHOI_BIG_DATA.md) và [kịch bản demo](docs/KICH_BAN_DEMO_BIG_DATA.md).
 
 Hiện dashboard dữ liệu phục vụ 90 ngày từ 13/07 đến hết 10/10/2026, có 5.672 dòng
 Gold. Trang đánh giá mô hình vẫn là thí nghiệm 30 ngày đã thực hiện trước đó.
@@ -216,22 +217,26 @@ dữ liệu sau phục hồi rồi dọn container thử. SQLite Grafana đượ
 object S3 trong bản sao được kiểm tra checksum. Đây chưa phải diễn tập dựng
 lại toàn bộ ứng dụng trên máy khác.
 
-Bản gần nhất sau nạp 90 ngày:
+Bản system mới nhất đã kiểm chứng ngày 31/10/2026:
 
 ```text
-D:\PTDLL\backups\system-20261016T163926Z-e0c457
-D:\PTDLL\backups\s3-20261016T163941Z
+D:\PTDLL\backups\system-20261031T104329Z-a286e0
+D:\PTDLL\backups\s3-20261031T104355Z
 ```
 
-Giữ cả hai thư mục. Bản đã kiểm chứng gồm 311 object S3, 10 bảng dữ liệu dự án,
-34 bảng MLflow và 84 bảng SQLite Grafana. Số dòng của các bảng PostgreSQL là
-12.839 ở `wildfire_pm25` và 367 ở `mlflow`; đây không phải số dòng riêng Gold mới nhất.
+Giữ cả hai thư mục. Restore-check `restore-check-3d792e644bb3.json` pass: PostgreSQL
+`wildfire_pm25` có 12 bảng/58.923 dòng, `mlflow` có 34 bảng/625 dòng; Grafana SQLite
+đạt integrity check và 84 bảng khớp; 4 bucket/369 object S3 khớp SHA-256 trong bản
+sao local. Wildfire local có 3 root/895 file/891.294.082 byte khớp checksum.
+Restore drill chưa khởi động Grafana độc lập hoặc nạp S3 lên server khác; backup vẫn
+cùng ổ D nên chưa có offsite protection. Xem [BACKUP_RESTORE.md](BACKUP_RESTORE.md)
+để biết phạm vi và thao tác chính xác.
 
-Muốn thử lại bản này mà không tạo snapshot mới:
+Muốn kiểm tra lại bản này mà không tạo snapshot mới:
 
 ```powershell
 cd D:\PTDLL
-.\.venv\Scripts\python.exe system_backup.py verify --folder 'D:\PTDLL\backups\system-20261016T163926Z-e0c457'
+.\.venv\Scripts\python.exe system_backup.py verify --folder 'D:\PTDLL\backups\system-20261031T104329Z-a286e0'
 ```
 
 Không chạy `storage_admin.py restore` chỉ để thử: lệnh đó ghi vào S3 đang dùng và
@@ -345,6 +350,8 @@ pytest chạy nhầm những bản mã nguồn đã sao lưu.
 - [Báo cáo triển khai chi tiết](BAO_CAO_CHI_TIET_PTDLL_2026_10_16.md): kiến trúc, công nghệ, kết quả và phần còn thiếu.
 - [Pipeline và dữ liệu lịch sử 90 ngày](docs/PIPELINE_DU_LIEU.md): độ phủ, quy tắc ghép và hạn chế khi đánh giá mới.
 - [Phân tích và kế hoạch hoàn thiện](KE_HOACH_DU_AN.md): đối chiếu source, kiến trúc, ưu tiên và tiêu chí nghiệm thu.
+- [Báo cáo điều phối hiện hành](docs/BAO_CAO_DIEU_PHOI_BIG_DATA.md): phân tích, crosswalk yêu cầu, kiến trúc, kết quả G4–G6 và roadmap.
+- [Kịch bản demo hiện hành](docs/KICH_BAN_DEMO_BIG_DATA.md): luồng demo trợ lý offline và launcher refresh/train.
 - [Đánh giá mô hình](MODEL_EVALUATION.md): cách chia thời gian, baseline và kết quả thực tế.
 - [Sao lưu và phục hồi](BACKUP_RESTORE.md): thao tác và giới hạn bảo vệ dữ liệu.
 

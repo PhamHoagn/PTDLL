@@ -1,8 +1,10 @@
 # Báo cáo điều phối dự án Big Data Analytics: nguy cơ điểm nóng cháy rừng
 
-**Ngày:** 31-10-2026  
-**Mốc đích:** G3 / 70% theo baseline tiến độ do người dùng cung cấp.  
+- **Ngày:** 31-10-2026
+- **Mốc đích:** G3 / 70% theo baseline tiến độ do người dùng cung cấp.
 **Dữ liệu mới:** lưu tại `D:\PTDLL\data\wildfire_risk\`; các run trước được giữ lại.
+
+> **Ảnh chụp lịch sử, không phải trạng thái hiện tại.** Tài liệu này được lập trước khi hoàn tất model G4, trợ lý web ngoại tuyến và orchestrator refresh/train. Trạng thái mới nhất nằm trong [báo cáo điều phối](BAO_CAO_DIEU_PHOI_BIG_DATA.md); giữ tài liệu này làm baseline và lịch sử quyết định.
 
 ## Tóm tắt điều hành
 
@@ -68,7 +70,7 @@ Pilot cũ đã có 240 ô và 19.920 ô-ngày theo báo cáo `docs/DU_BAO_CHAY_R
 
 | Ý tưởng | Tái sử dụng và giá trị | Rủi ro/công sức | Kết luận |
 |---|---|---|---|
-| **A. Xác suất phát hiện hotspot trên ô có cây che phủ trong 24h** | Tái sử dụng FIRMS pilot và hạ tầng; Gold builder mới phù hợp SRS | Hotspot không đồng nghĩa cháy rừng đã xác nhận; `available_at` lịch sử thiếu | **Chọn làm sản phẩm chính**, trước hết là hồi cứu |
+| **A. Xác suất phát hiện hotspot FIRMS trên ô rừng trong 24h** | Tái sử dụng FIRMS pilot và hạ tầng; v3 kết hợp quan trắc lùi 24h/7d với forecast 24h tới | Hotspot không đồng nghĩa cháy rừng đã xác nhận; hiện thiếu history/forecast as-of và settled labels | **Chọn làm sản phẩm chính theo hướng prospective**; G4 hồi cứu chỉ là baseline, không đại diện năng lực dự báo |
 | B. Liên hệ cháy rừng và PM2.5 tại trạm | Nối được hai nhánh PM2.5 và FIRMS | Cần chứng minh nguồn khói/vận chuyển, nhiều confounders | Nhánh phân tích mở rộng sau G3/G4 |
 | C. Dự báo PM2.5 ngắn hạn tại trạm | Tái sử dụng PM2.5 regression, evaluation và dashboard nhiều nhất | Xa mục tiêu cháy rừng/SRS mới | Không chọn làm sản phẩm chính |
 
@@ -76,32 +78,35 @@ Pilot cũ đã có 240 ô và 19.920 ô-ngày theo báo cáo `docs/DU_BAO_CHAY_R
 
 ```mermaid
 flowchart LR
-    F[NASA FIRMS VIIRS NOAA-20 SP] --> B[Bronze: raw batches, params, status, SHA-256]
-    W[ESA WorldCover 2021] --> B
-    M[ERA5 daily reanalysis] --> B
-    D[Copernicus DEM GLO-90] --> B
-    A[GADM 4.1 ADM1] --> B
-    B --> S[Silver: UTC/CRS/units, dedup, validation]
-    S --> G[5 km EPSG:6933 grid, forest and terrain]
-    G --> Q[Gold: cell-day features, 24h label, coverage, lineage]
-    Q --> E[G4: temporal/spatial evaluation and calibration]
-    E --> I[G5: versioned inference with freshness gates]
-    I --> O[Parquet/GeoJSON]
-    O --> P[PostgreSQL and S3-compatible storage]
-    E --> L[MLflow]
-    P --> V[Grafana map and data status]
+    G[Gold grid, forest and terrain] --> C[26-feature v3 candidate]
+    H[Observed hourly weather as-of: t-7d to t) --> SV[Source/as-of verifier]
+    F[Issue-time forecast: t to t+24h] --> SV
+    R[FIRMS fire-history snapshot as-of t] --> SV
+    SV --> C
+    O[Post-target FIRMS outcomes] --> LV[Outcome, maturity and cell-opportunity verifier]
+    C --> X[Issue-time/source-vintage crosswalk]
+    LV --> X
+    X --> SP[Chronological split and target-window purge]
+    SP --> IM[Train-only weather imputer]
+    IM --> T[LR, Random Forest; optional XGBoost]
+    T --> E[Calibration, validation, sealed test]
+    E --> I[Prospective scorer after all gates pass]
+    I --> OB[Versioned Parquet/GeoJSON output]
+    OB --> DB[PostgreSQL and S3-compatible storage]
+    E --> ML[MLflow]
+    DB --> V[Grafana map and data status]
 ```
 
 ## Big Data Pipeline Design
 
-1. Đóng băng boundary 5 tỉnh và lưu version/hash/license.
-2. Bronze: FIRMS tối đa 5 ngày mỗi batch; WorldCover raster; weather; DEM COG; URL/params, SHA-256, retrieval time, trạng thái.
-3. Silver: chuẩn hóa UTC/CRS/đơn vị, confidence/FRP, schema, tọa độ, vùng, trùng và source completeness.
-4. Grid tĩnh: ô 5 km EPSG:6933, origin cố định `(0,0)`; forest fraction; GLO-90 elevation/slope.
-5. Gold: một row mỗi ô-ngày; label là có NOAA-20 SP tree-cover detection trong `[issue, issue+24h)`; fire history, ERA5 lagged features, terrain/forest, season, lineage.
-6. Missing FIRMS coverage thành unknown/null; API-complete no-hit thành weak negative. Không có mẫu số cloud-free observation.
-7. Gate: expected rows, duplicate keys, FIRMS/history/weather coverage, terrain/forest values, label maturity estimate, FRP, lineage/schema và hashes.
-8. G4/G5: train/evaluate, khóa model và threshold; chỉ sau đó publish inference mới tới DB/object store/Grafana.
+1. Đóng băng boundary 5 tỉnh, Gold grid 5 km EPSG:6933 và mapping grid-weather; lưu version/hash/license.
+2. Bronze lưu tách biệt weather history theo giờ, forecast vintage theo issue time, FIRMS fire history trước issue time và outcomes sau target; pin URL/params, retrieval/availability UTC, bytes và SHA-256.
+3. Silver chuẩn hóa UTC/CRS/đơn vị, schema, tọa độ, vùng, trùng, completeness và provenance theo từng component.
+4. Source verifier chỉ cho phép predictor được phát hành trước hoặc tại issue time; historical ERA5 hồi cứu không được dùng thay dữ liệu as-of.
+5. Dựng candidate v3 26 predictor: Gold terrain/forest, quan trắc `[t−24h,t)`/`[t−7d,t)`, forecast `[t,t+24h)`, fire history và seasonality; thiếu coverage giữ null/`insufficient_data`, không biến API lỗi thành số 0.
+6. Sau khi target window đóng, tạo settled label theo crosswalk `(issue_time_utc, source_vintage_id)`; unknown giữ null. Nhãn dương cần maturity và detection proof; nhãn âm cần maturity và cơ hội quan sát/QA cấp ô.
+7. Ghép candidate/label bất biến, xác minh đủ key/hash, rồi chronological split/purge; fit imputer chỉ trên train và calibration/model selection không đọc test.
+8. Sau khi policy, verifier, support và model được nghiệm thu mới mở prospective scoring, versioned output và DB/object store/Grafana.
 
 Với 2.370 ô lưới × 1.461 ngày, quy mô tối đa theo cấu hình khoảng **3,46 triệu cell-days** trước khi lọc forest-eligible. Đây là phép nhân cấu hình, không phải số liệu benchmark. Dùng pandas/GeoPandas/Rasterio trước; benchmark workload thật rồi mới quyết định Spark.
 
@@ -122,7 +127,9 @@ Open-Meteo Elevation từng trả HTTP 429 do quota; thay vì bỏ terrain, pipe
 
 ## Algorithm Selection
 
-Gold mới chưa có model. G4 nên so sánh: (1) baseline prevalence trên train; (2) Logistic Regression; (3) Random Forest; (4) XGBoost trong cùng ngân sách tuning. Chia train/calibration/validation/test theo thời gian; bổ sung spatial-block hoặc giữ vùng để đánh giá tổng quát. Báo Brier, Average Precision, precision/recall tại threshold đã chọn trên validation, confusion matrix và reliability/calibration; không dùng accuracy riêng lẻ và không chọn bằng test. Ablation lần lượt fire history, weather, terrain/forest. Pilot cũ không được coi là kết quả của Gold rừng mới.
+G4 hồi cứu đã từng chọn XGBoost bằng validation Average Precision; kết quả đó không dự đoán model nào tốt hơn cho v3. Khi có cohort thật, so sánh baseline prevalence chung, monthly-smoothed prevalence (alpha chỉ fit/pin trên train), Logistic Regression với class weight và Random Forest; XGBoost là tùy chọn trong cùng ngân sách tuning. Đây là danh sách ứng viên theo SRS-03, chưa có kết quả thực nghiệm v3. So sánh trên cùng ví dụ/nhãn; preprocessing, class weight và nếu cần negative downsampling chỉ fit trên train. Cấm synthetic rows. Calibration riêng; split train 2022–2023, calibration và validation tách riêng trong 2024, test 2025 chỉ mở sau khi model/ngưỡng khóa và cutoff validation được chốt. Giữ mọi ô của một issue time/snapshot trong cùng partition và purge target window qua biên. Metric chính là Average Precision; báo precision/recall/F1/confusion matrix tại threshold validation, Recall@5%, mean daily alert fraction, Brier/reliability, coverage/support theo tháng/mùa và weekly-block uncertainty khi đủ support. Chọn threshold validation tối đa recall trong budget mean alert ≤5%; đây không phải hard cap từng issue. Bắt buộc ablation bỏ fire-history trên cùng cohort và báo riêng subset không có detection trong 7 ngày trước đó. V3 acceptance cần ≥100 positive và ≥100 negative test rows, ≥30 issue time, ≥10 issue time mỗi lớp, mỗi lớp có ≥5 issue time ở cả mùa wet/dry; 30-day PR-AUC cần ≥20 positives. Dưới support chỉ ghi exploratory; không dùng accuracy riêng lẻ hoặc chọn model/threshold trên test.
+
+Contract v3 xác định 26 predictor; chi tiết cửa sổ và missingness nằm trong [feature contract](../contracts/wildfire_operational_forecast_24h_v3_combined.json) và [inventory ngoại tuyến](evidence/offline_combined_feature_input_inventory_20261103.json). Ablation weather-only cần contract/version riêng; primary candidate vẫn là combined v3. ERA5 hiện chỉ retrospective-assumed; chưa có forecast vintage hoàn chỉnh, FIRMS fire-history as-of snapshot hoặc settled-label proofs, nên chưa có huấn luyện/đánh giá v3 hợp lệ. Contract v3 hiện ghim issue schedule hằng ngày lúc 00:00 UTC; transformer, source plan, candidate write/read, inventory và split verifier từ chối issue ngoài lịch. Lịch timestamp không chứng minh ngày nào cũng có lần chạy/công bố thành công; G5 còn cần scheduler/run-ledger lưu scheduled issue, run time, published_at và độ trễ. Policy/cohort và các verifier vẫn inactive; cutoff validation chưa chốt. Giữ G4 hồi cứu làm tham chiếu riêng; không dùng kết quả cũ để tuyên bố năng lực prospective.
 
 ## Technical Review
 
@@ -147,8 +154,8 @@ Weather completeness hiện tính theo các biến daily và variable-day, khôn
 | G1 / 52% | Scope/contract và rubric/crosswalk được chốt | PM/BA + Requirements Analyst |
 | G2 / 62% | Source version, coverage, license, normalization có bằng chứng | Data Engineer + Source Analyst |
 | **G3 / 70%** | Gold Parquet, dictionary, lineage, row/schema/coverage gates pass | Data Engineer + Data Scientist + Reviewer |
-| G4 / 82% | Forest model + temporal/spatial evaluation + calibration | Data Scientist + Reviewer |
-| G5 / 90% | Versioned inference, map/dashboard, freshness, scheduler/lock | Backend/Visualization + Data Engineer |
+| G4 / 82% | Retrospective G4 stays reference-only; v3 source/label verifiers, candidate-label adapter, real as-of inputs, frozen cohort and temporal evaluation/calibration | Data Engineer + Data Scientist + Reviewer |
+| G5 / 90% | Versioned v3 inference, output bundle/policy, map/dashboard, freshness and scheduler/lock after model acceptance; one scheduled issue at 00:00 UTC daily, with run-ledger evidence for actual success and late publication | Backend/Visualization + Data Engineer |
 | G6 / 100% | Benchmark, restore, reproducibility, report/slide/demo | QA/Documentation + cả nhóm |
 
 ## Final Project Plan
@@ -156,9 +163,9 @@ Weather completeness hiện tính theo các biến daily và variable-day, khôn
 1. Chốt crosswalk baseline–SRS và lấy rubric chính thức hoặc ghi rõ chưa được cung cấp.
 2. Run G3 cuối trên D (`risk_2022_2025_20261030T183240Z_762904c1`) đã hoàn tất và tái sử dụng cache FIRMS có checksum; đã xác minh 314 file nguồn và 20 output hashes, manifest terrain nhất quán với tile, ngày coverage, row count, null/unknown, duplicate và schema.
 3. Công bố mốc 70% theo G3 hồi cứu, kèm data dictionary/quality report/caveat; không gọi đây là dự báo operational.
-4. Khóa Gold và làm G4 theo protocol temporal/spatial với baseline, Logistic Regression, RF, XGBoost và calibration.
-5. Sau khi có model được chọn, nối inference vào DB/object store/MLflow/Grafana; phân biệt dự báo mới với test hồi cứu.
-6. G5/G6 bổ sung scheduler/lock, freshness, retry/quarantine, benchmark RAM/throughput, backup/restore và hồ sơ demo.
+4. Giữ G4 hiện có làm tham chiếu hồi cứu. Chỉ mở v3 fit khi có local hourly history/forecast/FIRMS fire-history as-of, candidate thật, settled labels/maturity/opportunity proofs, adapter reviewed và verifier pins; nếu thiếu thì giữ gate đóng. Khi đủ dữ liệu, so sánh prevalence baseline, Logistic Regression class-weighted và Random Forest; XGBoost là tùy chọn cùng budget, calibration riêng, temporal split/purge, imputer train-only và weather/fire-history ablations. V3 ghim đủ 26 predictor theo một schema/hash; mỗi issue time chỉ một snapshot trong cohort; feature-subset experiment cần contract riêng. Test cần ≥100 positive/≥100 negative, ≥30 issue times, ≥10 issue times mỗi lớp và ≥5 issue times mỗi lớp trong cả wet/dry seasons; lưu code/dirty-tree, dependency/runtime versions, tham số, worker/thread settings, split membership, threshold, nguồn và artifact hashes để tái lập.
+5. Sau khi có model v3 được đánh giá và policy được duyệt, nối versioned inference/output vào DB/object store/MLflow/Grafana; phân biệt dự báo mới với test hồi cứu.
+6. G5/G6 bổ sung scheduler/lock và run ledger cho issue 00:00 UTC hằng ngày, giữ issue time khi công bố trễ và ghi published_at/delay; nghiệm thu freshness, retry/quarantine, benchmark RAM/throughput, backup/restore và hồ sơ demo.
 7. Không trộn synthetic data vào Gold hoặc thực nghiệm; nếu dùng benchmark giả lập thì lưu tách biệt và gắn nhãn.
 
 ## Nguồn tham khảo
