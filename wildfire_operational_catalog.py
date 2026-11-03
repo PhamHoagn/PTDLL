@@ -8,14 +8,19 @@ when ``backfill --execute`` is supplied.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
+import os
 import re
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+from wildfire_gold_reference import gold_reference_pins as verify_gold_reference_pins
 
 
 ROOT = Path(__file__).resolve().parent
@@ -28,6 +33,12 @@ CAPTURE_IDENTITY_INDEX_VERSION = 1
 CAPTURE_IDENTITY_INDEX_STATE_KEY = "source_capture_identity_index_state"
 MAX_SOURCE_MANIFEST_BYTES = 1024 * 1024
 MAX_VIIRS_MANIFEST_BYTES = 32 * 1024 * 1024
+MAX_IDENTITY_RECONCILIATION_BYTES = 64 * 1024
+SOURCE_IDENTITY_RECONCILIATION_VERSION = 1
+SOURCE_IDENTITY_RECONCILIATION_ROOT = "data/wildfire_refresh/identity_reconciliations"
+RECONCILABLE_GOLD_PIN_FIELDS = frozenset({
+    "gold_manifest_sha256", "grid_path", "grid_sha256",
+})
 SAFE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}\Z")
 SHA256_RE = re.compile(r"[0-9a-fA-F]{64}\Z")
 SOURCE_STATUSES = {"running", "complete", "failed", "partial"}
@@ -162,6 +173,19 @@ def _archive_root(
     return resolved
 
 
+def _source_identity_reconciliation_root(workspace: Path) -> Path:
+    proposed = workspace / SOURCE_IDENTITY_RECONCILIATION_ROOT
+    cursor = workspace
+    for part in Path(SOURCE_IDENTITY_RECONCILIATION_ROOT).parts:
+        cursor = cursor / part
+        if cursor.is_symlink():
+            raise CatalogError("source_identity_reconciliation_root_symlink_rejected")
+    return _archive_root(
+        workspace, proposed, SOURCE_IDENTITY_RECONCILIATION_ROOT,
+        "source_identity_reconciliation_root",
+    )
+
+
 def _safe_id(value: Any, field: str) -> str:
     if not isinstance(value, str) or not SAFE_ID_RE.fullmatch(value):
         raise CatalogError(f"{field}_invalid")
@@ -207,9 +231,185 @@ def _initial_work_state(status: str, *, snapshot: bool) -> tuple[str, int, str, 
     return "held", 0, "none", None
 
 
+def _read_raw_source_manifest(
+    workspace: Path, source_root: Path, archive_id: str,
+) -> tuple[Path, dict[str, Any], bytes, str]:
+    safe_id = _safe_id(archive_id, "archive_id")
+    if source_root.is_symlink():
+        raise CatalogError("archive_root_symlink_rejected")
+    resolved_root = source_root.resolve()
+    if (resolved_root == workspace or not resolved_root.is_relative_to(workspace)
+            or not resolved_root.is_dir()):
+        raise CatalogError("archive_root_invalid")
+    candidate = source_root / safe_id
+    if candidate.is_symlink():
+        raise CatalogError("archive_directory_symlink_rejected")
+    try:
+        resolved_dir = candidate.resolve(strict=True)
+    except OSError as error:
+        raise CatalogError("archive_directory_missing") from error
+    if (resolved_dir == resolved_root or not resolved_dir.is_relative_to(resolved_root)
+            or not resolved_dir.is_dir()):
+        raise CatalogError("archive_directory_path_invalid")
+    manifest_candidate = resolved_dir / "manifest.json"
+    if manifest_candidate.is_symlink():
+        raise CatalogError("manifest_symlink_rejected")
+    try:
+        manifest_path = manifest_candidate.resolve(strict=True)
+    except OSError as error:
+        raise CatalogError("manifest_missing") from error
+    if not manifest_path.is_relative_to(resolved_dir) or not manifest_path.is_file():
+        raise CatalogError("manifest_path_invalid")
+    try:
+        if manifest_path.stat().st_size > MAX_SOURCE_MANIFEST_BYTES:
+            raise CatalogError("manifest_too_large")
+        body = manifest_path.read_bytes()
+    except OSError as error:
+        raise CatalogError("manifest_unreadable") from error
+    if len(body) > MAX_SOURCE_MANIFEST_BYTES:
+        raise CatalogError("manifest_too_large")
+    try:
+        manifest = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise CatalogError("manifest_invalid_json") from error
+    if not isinstance(manifest, dict):
+        raise CatalogError("manifest_invalid_shape")
+    if manifest.get("archive_id") != safe_id:
+        raise CatalogError("manifest_identity_mismatch")
+    return manifest_path, manifest, body, hashlib.sha256(body).hexdigest()
+
+
+def _load_source_identity_reconciliation(
+    workspace: Path, archive_id: str, manifest: dict[str, Any], manifest_sha256: str,
+    *, verify_gold_assets: bool = True,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    reconciliation_root = _source_identity_reconciliation_root(workspace)
+    if not reconciliation_root.exists():
+        return None, None
+    sidecar_path = reconciliation_root / f"{archive_id}.json"
+    if sidecar_path.is_symlink():
+        raise CatalogError("source_identity_reconciliation_symlink_rejected")
+    if not sidecar_path.exists():
+        return None, None
+    try:
+        resolved_sidecar = sidecar_path.resolve(strict=True)
+        if (resolved_sidecar == reconciliation_root.resolve()
+                or not resolved_sidecar.is_relative_to(reconciliation_root.resolve())
+                or not resolved_sidecar.is_file()):
+            raise CatalogError("source_identity_reconciliation_path_invalid")
+        if resolved_sidecar.stat().st_size > MAX_IDENTITY_RECONCILIATION_BYTES:
+            raise CatalogError("source_identity_reconciliation_too_large")
+        sidecar_bytes = resolved_sidecar.read_bytes()
+    except OSError as error:
+        raise CatalogError("source_identity_reconciliation_unavailable") from error
+    if len(sidecar_bytes) > MAX_IDENTITY_RECONCILIATION_BYTES:
+        raise CatalogError("source_identity_reconciliation_too_large")
+    try:
+        sidecar = json.loads(sidecar_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise CatalogError("source_identity_reconciliation_invalid_json") from error
+    required_keys = {
+        "schema_version", "reconciliation_status", "archive_id",
+        "source_manifest_sha256", "source_status", "gold_run_id",
+        "weather_points_path", "weather_points_sha256", "identity_pins",
+        "created_at_utc",
+    }
+    if not isinstance(sidecar, dict) or set(sidecar) != required_keys:
+        raise CatalogError("source_identity_reconciliation_shape_invalid")
+    if (sidecar.get("schema_version") != SOURCE_IDENTITY_RECONCILIATION_VERSION
+            or sidecar.get("reconciliation_status") != "verified"
+            or sidecar.get("archive_id") != archive_id):
+        raise CatalogError("source_identity_reconciliation_identity_invalid")
+    if sidecar.get("source_manifest_sha256") != manifest_sha256:
+        raise CatalogError("source_identity_reconciliation_manifest_hash_mismatch")
+    if sidecar.get("source_status") != manifest.get("status"):
+        raise CatalogError("source_identity_reconciliation_source_status_mismatch")
+    if manifest.get("status") != "failed" or manifest.get("artifacts") != []:
+        raise CatalogError("source_identity_reconciliation_source_not_eligible")
+    _utc_text(sidecar.get("created_at_utc"), "reconciliation_created_at_utc")
+
+    gold_reference = manifest.get("gold_reference")
+    if not isinstance(gold_reference, dict):
+        raise CatalogError("source_identity_reconciliation_gold_reference_missing")
+    gold_run_id = _safe_id(gold_reference.get("gold_run_id"), "gold_run_id")
+    points_path = gold_reference.get("weather_points_path")
+    points_sha256 = _sha256(
+        gold_reference.get("weather_points_sha256"), "weather_reference_sha256"
+    )
+    if (sidecar.get("gold_run_id") != gold_run_id
+            or sidecar.get("weather_points_path") != points_path
+            or sidecar.get("weather_points_sha256") != points_sha256):
+        raise CatalogError("source_identity_reconciliation_gold_reference_mismatch")
+    expected_weather_path = (
+        Path("data") / "wildfire_risk" / gold_run_id / "silver" / "era5_daily.parquet"
+    ).as_posix()
+    if not isinstance(points_path, str) or points_path.replace("\\", "/") != expected_weather_path:
+        raise CatalogError("source_identity_reconciliation_weather_path_invalid")
+
+    pins = sidecar.get("identity_pins")
+    if not isinstance(pins, dict) or set(pins) != RECONCILABLE_GOLD_PIN_FIELDS:
+        raise CatalogError("source_identity_reconciliation_pins_shape_invalid")
+    try:
+        gold_manifest_sha256 = _sha256(
+            pins.get("gold_manifest_sha256"), "gold_manifest_sha256"
+        )
+        grid_sha256 = _sha256(pins.get("grid_sha256"), "grid_sha256")
+    except CatalogError as error:
+        raise CatalogError("source_identity_reconciliation_gold_pins_invalid") from error
+    expected_grid_path = (
+        Path("data") / "wildfire_risk" / gold_run_id / "gold" / "grid_5000m.parquet"
+    ).as_posix()
+    if pins.get("grid_path") != expected_grid_path:
+        raise CatalogError("source_identity_reconciliation_grid_path_invalid")
+    normalized_pins = {
+        "gold_manifest_sha256": gold_manifest_sha256,
+        "grid_path": expected_grid_path,
+        "grid_sha256": grid_sha256,
+    }
+    if verify_gold_assets:
+        try:
+            verified_pins = verify_gold_reference_pins(
+                gold_run_id, points_path, points_sha256, root=workspace,
+            )
+        except (OSError, TypeError, ValueError) as error:
+            raise CatalogError("source_identity_reconciliation_gold_verification_failed") from error
+    else:
+        verified_pins = normalized_pins
+    if pins != verified_pins:
+        raise CatalogError("source_identity_reconciliation_gold_pins_mismatch")
+
+    current_identity = _source_capture_identity(manifest)
+    missing = {
+        field for field in CAPTURE_CORE_FIELDS if current_identity.get(field) is None
+    }
+    if not missing or not missing.issubset(RECONCILABLE_GOLD_PIN_FIELDS):
+        raise CatalogError("source_identity_reconciliation_fields_not_reconcilable")
+    for field in RECONCILABLE_GOLD_PIN_FIELDS:
+        existing = gold_reference.get(field)
+        if existing not in (None, "", pins[field]):
+            raise CatalogError("source_identity_reconciliation_conflicting_source_pin")
+
+    reconciled_manifest = copy.deepcopy(manifest)
+    reconciled_reference = reconciled_manifest.get("gold_reference")
+    if not isinstance(reconciled_reference, dict):
+        raise CatalogError("source_identity_reconciliation_gold_reference_missing")
+    for field in missing:
+        reconciled_reference[field] = pins[field]
+    reconciled_identity = _source_capture_identity(reconciled_manifest)
+    if (reconciled_identity.get("identity_state") != "legacy_core"
+            or any(reconciled_identity.get(field) is None for field in CAPTURE_CORE_FIELDS)):
+        raise CatalogError("source_identity_reconciliation_incomplete_after_verification")
+    return reconciled_manifest, {
+        "status": "verified_sidecar" if verify_gold_assets else "stored_sidecar_not_rechecked",
+        "sidecar_sha256": hashlib.sha256(sidecar_bytes).hexdigest(),
+        "gold_assets_rechecked": verify_gold_assets,
+    }
+
+
 def _manifest_record(
     workspace: Path, archive_root: Path, archive_id: str, *, snapshot: bool,
     expected_source_records: dict[str, dict[str, Any]] | None = None,
+    verify_gold_assets: bool = True,
 ) -> dict[str, Any]:
     field = "viirs_run_id" if snapshot else "archive_id"
     safe_id = _safe_id(archive_id, field)
@@ -299,14 +499,22 @@ def _manifest_record(
     )
     if status == "complete" and target_end is None:
         raise CatalogError("complete_source_target_end_missing")
-    return {
+    identity_manifest, reconciliation = _load_source_identity_reconciliation(
+        workspace, safe_id, manifest, manifest_hash,
+        verify_gold_assets=verify_gold_assets,
+    )
+    identity_manifest = identity_manifest if identity_manifest is not None else manifest
+    record = {
         "archive_id": safe_id,
         "status": status,
         "manifest_sha256": manifest_hash,
         "target_end_utc": target_end,
         "created_at_utc": created,
-        "capture_identity": _source_capture_identity(manifest),
+        "capture_identity": _source_capture_identity(identity_manifest),
     }
+    if reconciliation is not None:
+        record["capture_identity_reconciliation"] = reconciliation
+    return record
 
 
 def _source_capture_identity(manifest: dict[str, Any]) -> dict[str, Any]:
@@ -381,6 +589,70 @@ def _source_capture_identity(manifest: dict[str, Any]) -> dict[str, Any]:
     return identity
 
 
+def inspect_source_capture_identity(manifest: Any) -> dict[str, Any]:
+    """Report identity completeness without persisting or repairing manifest data."""
+    if not isinstance(manifest, dict):
+        return {
+            "identity_state": "unknown",
+            "missing_core_fields": list(CAPTURE_CORE_FIELDS),
+            "reason": "source_manifest_invalid_shape",
+        }
+    try:
+        identity = _source_capture_identity(manifest)
+    except (CatalogError, TypeError, ValueError) as error:
+        return {
+            "identity_state": "invalid",
+            "missing_core_fields": [],
+            "reason": str(error)[:120],
+        }
+    return {
+        "identity_state": identity["identity_state"],
+        "missing_core_fields": [
+            field for field in CAPTURE_CORE_FIELDS if identity.get(field) is None
+        ],
+    }
+
+
+def read_source_capture_identity_review(
+    archive_id: str, *, root: Path | str | None = None,
+    source_root: Path | str | None = None,
+    verify_gold_assets: bool = True,
+) -> dict[str, Any]:
+    """Read identity; callers may skip Gold artifact rehashing for bounded status displays."""
+    try:
+        workspace = _workspace_root(root)
+        archive_path = _archive_root(
+            workspace, source_root, "data/wildfire_refresh/operational_sources", "source_root"
+        )
+        record = _read_source_record(
+            workspace, archive_path, archive_id,
+            verify_gold_assets=verify_gold_assets,
+        )
+    except (CatalogError, OSError, TypeError, ValueError) as error:
+        return {
+            "status": "unavailable",
+            "identity_state": "unknown",
+            "missing_core_fields": list(CAPTURE_CORE_FIELDS),
+            "reason": str(error)[:160],
+        }
+    identity = record["capture_identity"]
+    reconciliation = record.get("capture_identity_reconciliation")
+    reconciled_identity_pins = None
+    if isinstance(reconciliation, dict):
+        reconciled_identity_pins = {
+            field: identity[field] for field in RECONCILABLE_GOLD_PIN_FIELDS
+        }
+    return {
+        "status": "ready" if identity.get("identity_state") != "incomplete" else "incomplete",
+        "identity_state": identity.get("identity_state", "unknown"),
+        "missing_core_fields": [
+            field for field in CAPTURE_CORE_FIELDS if identity.get(field) is None
+        ],
+        "reconciliation": reconciliation,
+        "reconciled_identity_pins": reconciled_identity_pins,
+    }
+
+
 def _optional_text(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
@@ -440,8 +712,12 @@ def _capture_core_matches(existing: dict[str, Any], candidate: dict[str, Any]) -
 
 def _read_source_record(
     workspace: Path, source_root: Path, archive_id: str,
+    *, verify_gold_assets: bool = True,
 ) -> dict[str, Any]:
-    return _manifest_record(workspace, source_root, archive_id, snapshot=False)
+    return _manifest_record(
+        workspace, source_root, archive_id, snapshot=False,
+        verify_gold_assets=verify_gold_assets,
+    )
 
 
 def _read_snapshot_record(
@@ -538,6 +814,7 @@ def _read_connection(path: Path) -> sqlite3.Connection | None:
 
 
 def _capture_identity_index_status(connection: sqlite3.Connection) -> dict[str, Any]:
+    source_count: int | None = None
     try:
         version_row = connection.execute(
             "SELECT meta_value FROM catalog_meta WHERE meta_key='capture_identity_index_version'"
@@ -553,7 +830,7 @@ def _capture_identity_index_status(connection: sqlite3.Connection) -> dict[str, 
             "SELECT COUNT(*) FROM source_capture_identity_index"
         ).fetchone()[0]
     except sqlite3.OperationalError:
-        return {"status": "migration_required", "source_count": None,
+        return {"status": "migration_required", "source_count": source_count,
                 "indexed_count": None}
     if (version_row is None
             or version_row[0] != str(CAPTURE_IDENTITY_INDEX_VERSION)):
@@ -581,6 +858,26 @@ def _capture_identity_index_status(connection: sqlite3.Connection) -> dict[str, 
                 "indexed_count": index_count}
     return {"status": state, "source_count": source_count,
             "indexed_count": index_count}
+
+
+def read_capture_identity_index_status(
+    *, root: Path | str | None = None, db_path: Path | str | None = None,
+) -> dict[str, Any]:
+    """Read catalog identity-index health without creating or migrating SQLite."""
+    try:
+        workspace = _workspace_root(root)
+        path = resolve_database_path(root=workspace, db_path=db_path)
+        connection = _read_connection(path)
+    except (CatalogError, OSError, sqlite3.Error, ValueError) as error:
+        return {"status": "unavailable", "reason": type(error).__name__}
+    if connection is None:
+        return {"status": "catalog_missing"}
+    try:
+        return _capture_identity_index_status(connection)
+    except (CatalogError, OSError, sqlite3.Error, ValueError) as error:
+        return {"status": "unavailable", "reason": type(error).__name__}
+    finally:
+        connection.close()
 
 
 def read_running_source_reservations(
@@ -1196,6 +1493,182 @@ def _scan_root(
     return records, issues, scanned
 
 
+def plan_source_identity_reconciliation(
+    archive_id: str, *, root: Path | str | None = None,
+    source_root: Path | str | None = None,
+) -> dict[str, Any]:
+    """Propose verified Gold pins for a legacy failed source without editing it."""
+    workspace = _workspace_root(root)
+    safe_archive_id = _safe_id(archive_id, "archive_id")
+    sources_root = _archive_root(
+        workspace, source_root, "data/wildfire_refresh/operational_sources", "source_root"
+    )
+    sidecar_root = _source_identity_reconciliation_root(workspace)
+    sidecar_path = sidecar_root / f"{safe_archive_id}.json"
+    if sidecar_path.is_symlink():
+        raise CatalogError("source_identity_reconciliation_symlink_rejected")
+    if sidecar_path.exists():
+        existing = _read_source_record(workspace, sources_root, safe_archive_id)
+        reconciliation = existing.get("capture_identity_reconciliation")
+        if (existing["capture_identity"].get("identity_state") == "legacy_core"
+                and isinstance(reconciliation, dict)):
+            return {
+                "status": "already_reconciled",
+                "archive_id": safe_archive_id,
+                "source_status": existing["status"],
+                "manifest_sha256": existing["manifest_sha256"],
+                "identity_state": "legacy_core",
+                "sidecar_path": sidecar_path.relative_to(workspace).as_posix(),
+                "sidecar_sha256": reconciliation.get("sidecar_sha256"),
+                "source_manifest_modified": False,
+                "catalog_modified": False,
+                "provider_requests_performed": False,
+            }
+        raise CatalogError("source_identity_reconciliation_conflict")
+
+    manifest_path, manifest, manifest_bytes, manifest_sha256 = _read_raw_source_manifest(
+        workspace, sources_root, safe_archive_id,
+    )
+    status = manifest.get("status")
+    if status != "failed" or manifest.get("artifacts") != []:
+        raise CatalogError("source_identity_reconciliation_source_not_eligible")
+    current_identity = _source_capture_identity(manifest)
+    missing = {
+        field for field in CAPTURE_CORE_FIELDS if current_identity.get(field) is None
+    }
+    if not missing:
+        raise CatalogError("source_identity_reconciliation_not_required")
+    if not missing.issubset(RECONCILABLE_GOLD_PIN_FIELDS):
+        raise CatalogError("source_identity_reconciliation_fields_not_reconcilable")
+
+    gold_reference = manifest.get("gold_reference")
+    if not isinstance(gold_reference, dict):
+        raise CatalogError("source_identity_reconciliation_gold_reference_missing")
+    gold_run_id = _safe_id(gold_reference.get("gold_run_id"), "gold_run_id")
+    weather_points_path = gold_reference.get("weather_points_path")
+    if not isinstance(weather_points_path, str) or not weather_points_path.strip():
+        raise CatalogError("source_identity_reconciliation_weather_path_invalid")
+    weather_points_sha256 = _sha256(
+        gold_reference.get("weather_points_sha256"), "weather_reference_sha256"
+    )
+    try:
+        pins = verify_gold_reference_pins(
+            gold_run_id, weather_points_path, weather_points_sha256, root=workspace,
+        )
+    except (OSError, TypeError, ValueError) as error:
+        raise CatalogError("source_identity_reconciliation_gold_verification_failed") from error
+    for field in RECONCILABLE_GOLD_PIN_FIELDS:
+        existing = gold_reference.get(field)
+        if existing not in (None, "", pins[field]):
+            raise CatalogError("source_identity_reconciliation_conflicting_source_pin")
+
+    candidate = copy.deepcopy(manifest)
+    candidate_reference = candidate.get("gold_reference")
+    if not isinstance(candidate_reference, dict):
+        raise CatalogError("source_identity_reconciliation_gold_reference_missing")
+    for field in missing:
+        candidate_reference[field] = pins[field]
+    proposed_identity = _source_capture_identity(candidate)
+    if (proposed_identity.get("identity_state") != "legacy_core"
+            or any(proposed_identity.get(field) is None for field in CAPTURE_CORE_FIELDS)):
+        raise CatalogError("source_identity_reconciliation_incomplete_after_verification")
+
+    sidecar = {
+        "schema_version": SOURCE_IDENTITY_RECONCILIATION_VERSION,
+        "reconciliation_status": "verified",
+        "archive_id": safe_archive_id,
+        "source_manifest_sha256": manifest_sha256,
+        "source_status": status,
+        "gold_run_id": gold_run_id,
+        "weather_points_path": weather_points_path,
+        "weather_points_sha256": weather_points_sha256,
+        "identity_pins": pins,
+        "created_at_utc": datetime.now(UTC).isoformat(),
+    }
+    return {
+        "status": "planned",
+        "archive_id": safe_archive_id,
+        "source_status": status,
+        "manifest_path": manifest_path.relative_to(workspace).as_posix(),
+        "source_manifest_sha256": manifest_sha256,
+        "source_manifest_bytes": len(manifest_bytes),
+        "identity_state_before": current_identity.get("identity_state"),
+        "missing_core_fields_before": sorted(missing),
+        "proposed_identity_state": proposed_identity.get("identity_state"),
+        "proposed_identity_pins": pins,
+        "sidecar_path": sidecar_path.relative_to(workspace).as_posix(),
+        "sidecar": sidecar,
+        "source_manifest_modified": False,
+        "catalog_modified": False,
+        "provider_requests_performed": False,
+        "training_performed": False,
+    }
+
+
+def execute_source_identity_reconciliation(
+    archive_id: str, *, root: Path | str | None = None,
+    source_root: Path | str | None = None,
+) -> dict[str, Any]:
+    """Write a hash-bound identity sidecar; source manifest/catalog remain untouched."""
+    workspace = _workspace_root(root)
+    plan = plan_source_identity_reconciliation(
+        archive_id, root=workspace, source_root=source_root,
+    )
+    if plan["status"] == "already_reconciled":
+        return plan
+    sidecar_root = _source_identity_reconciliation_root(workspace)
+    sidecar_root.mkdir(parents=True, exist_ok=True)
+    sidecar_root = _source_identity_reconciliation_root(workspace)
+    if sidecar_root.is_symlink() or not sidecar_root.resolve().is_relative_to(workspace):
+        raise CatalogError("source_identity_reconciliation_root_invalid")
+    sidecar_path = sidecar_root / f"{plan['archive_id']}.json"
+    if sidecar_path.exists() or sidecar_path.is_symlink():
+        raise CatalogError("source_identity_reconciliation_already_exists")
+    temporary_path = sidecar_root / f".{plan['archive_id']}.tmp_{uuid.uuid4().hex}"
+    body = (json.dumps(plan["sidecar"], ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode("utf-8")
+    if len(body) > MAX_IDENTITY_RECONCILIATION_BYTES:
+        raise CatalogError("source_identity_reconciliation_too_large")
+    try:
+        with temporary_path.open("xb") as stream:
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if sidecar_path.exists() or sidecar_path.is_symlink():
+            raise CatalogError("source_identity_reconciliation_already_exists")
+        os.rename(temporary_path, sidecar_path)
+    except Exception:
+        if temporary_path.exists() and not temporary_path.is_symlink():
+            temporary_path.unlink()
+        raise
+
+    source_path = _archive_root(
+        workspace, source_root, "data/wildfire_refresh/operational_sources", "source_root"
+    )
+    try:
+        record = _read_source_record(workspace, source_path, plan["archive_id"])
+        if (record["status"] != "failed"
+                or record["capture_identity"].get("identity_state") != "legacy_core"
+                or record["manifest_sha256"] != plan["source_manifest_sha256"]):
+            raise CatalogError("source_identity_reconciliation_post_write_check_failed")
+    except Exception:
+        if sidecar_path.is_file() and hashlib.sha256(sidecar_path.read_bytes()).digest() == hashlib.sha256(body).digest():
+            sidecar_path.unlink()
+        raise
+    return {
+        "status": "executed",
+        "archive_id": plan["archive_id"],
+        "source_status": record["status"],
+        "identity_state": record["capture_identity"].get("identity_state"),
+        "manifest_sha256": record["manifest_sha256"],
+        "sidecar_path": sidecar_path.relative_to(workspace).as_posix(),
+        "sidecar_sha256": hashlib.sha256(body).hexdigest(),
+        "source_manifest_modified": False,
+        "catalog_modified": False,
+        "provider_requests_performed": False,
+        "training_performed": False,
+    }
+
+
 def plan_backfill(
     *, root: Path | str | None = None, db_path: Path | str | None = None,
     source_root: Path | str | None = None, viirs_root: Path | str | None = None,
@@ -1606,10 +2079,35 @@ def update_retry_state(
 
 
 def _summary(plan: dict[str, Any]) -> dict[str, Any]:
+    source_records = plan["sources"].get("records", [])
+    identity_state_counts = {"keyed": 0, "legacy_core": 0, "incomplete": 0, "unknown": 0}
+    reconciliation_required = []
+    if isinstance(source_records, list):
+        for record in source_records:
+            if not isinstance(record, dict):
+                identity_state_counts["unknown"] += 1
+                continue
+            identity = record.get("capture_identity")
+            identity = identity if isinstance(identity, dict) else {}
+            state = identity.get("identity_state")
+            if state not in {"keyed", "legacy_core", "incomplete"}:
+                identity_state_counts["unknown"] += 1
+                reconciliation_required.append(record.get("archive_id"))
+                continue
+            identity_state_counts[state] += 1
+            if state == "incomplete":
+                reconciliation_required.append(record.get("archive_id"))
     return {
         "status": plan["status"],
         "database_path": plan["database_path"],
         "sources": {key: plan["sources"][key] for key in ("scanned", "valid", "invalid")},
+        "capture_identity_review": {
+            "manifest_identity_state_counts": identity_state_counts,
+            "manual_reconciliation_required_archive_ids": [
+                archive_id for archive_id in reconciliation_required
+                if isinstance(archive_id, str)
+            ],
+        },
         "snapshots": {key: plan["snapshots"][key] for key in ("scanned", "valid", "invalid")},
         "issues": {
             "sources": plan["sources"]["issues"][:20],
@@ -1621,6 +2119,16 @@ def _summary(plan: dict[str, Any]) -> dict[str, Any]:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+    reconcile = subparsers.add_parser(
+        "reconcile-source-identity",
+        help="preview verified Gold pins or explicitly write an identity sidecar",
+    )
+    reconcile.add_argument("archive_id")
+    reconcile.add_argument("--root", type=Path,
+                           help="workspace root; default is this D: workspace")
+    reconcile.add_argument("--source-root", type=Path)
+    reconcile.add_argument("--execute", action="store_true",
+                           help="write the sidecar; source manifest and SQLite remain unchanged")
     backfill = subparsers.add_parser("backfill", help="plan or explicitly apply archive indexing")
     backfill.add_argument("--root", type=Path,
                           help="workspace root; default is this D: workspace")
@@ -1636,6 +2144,17 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "reconcile-source-identity":
+            result = (
+                execute_source_identity_reconciliation(
+                    args.archive_id, root=args.root, source_root=args.source_root,
+                )
+                if args.execute else plan_source_identity_reconciliation(
+                    args.archive_id, root=args.root, source_root=args.source_root,
+                )
+            )
+            print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True), flush=True)
+            return 0
         kwargs = {
             "root": args.root, "db_path": args.database,
             "source_root": args.source_root, "viirs_root": args.viirs_root,

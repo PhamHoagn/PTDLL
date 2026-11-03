@@ -114,6 +114,9 @@ def test_missing_database_stays_missing_for_reads_and_dry_run(
 
     page = catalog.read_source_page(root=tmp_path, db_path=database)
     plan = catalog.plan_backfill(root=tmp_path, db_path=database)
+    identity_status = catalog.read_capture_identity_index_status(
+        root=tmp_path, db_path=database,
+    )
     snapshots = catalog.read_viirs_snapshots(
         "vintage_missing", "a" * 64, root=tmp_path, db_path=database,
     )
@@ -122,6 +125,7 @@ def test_missing_database_stays_missing_for_reads_and_dry_run(
     assert page["rows"] == []
     assert plan["status"] == "dry_run"
     assert plan["sources"]["scanned"] == 0
+    assert identity_status == {"status": "catalog_missing"}
     assert snapshots["status"] == "catalog_missing"
     assert snapshots["rows"] == []
     assert not database.exists()
@@ -131,6 +135,38 @@ def test_missing_database_stays_missing_for_reads_and_dry_run(
     ]) == 0
     capsys.readouterr()
     assert not database.exists()
+
+
+def test_identity_index_status_detects_legacy_schema_without_writing(tmp_path: Path) -> None:
+    database = catalog.resolve_database_path(root=tmp_path)
+    database.parent.mkdir(parents=True)
+    with sqlite3.connect(database) as connection:
+        connection.execute(
+            "CREATE TABLE catalog_meta (meta_key TEXT PRIMARY KEY, meta_value TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO catalog_meta(meta_key,meta_value) VALUES ('schema_version','1')"
+        )
+        connection.execute("CREATE TABLE source_archives (archive_id TEXT PRIMARY KEY)")
+        connection.execute("INSERT INTO source_archives(archive_id) VALUES ('legacy_source')")
+    before = database.read_bytes()
+
+    status = catalog.read_capture_identity_index_status(root=tmp_path)
+
+    assert status == {
+        "status": "migration_required", "source_count": 1, "indexed_count": None,
+    }
+    assert database.read_bytes() == before
+
+
+def test_inspect_source_capture_identity_reports_incomplete_core_fields() -> None:
+    review = catalog.inspect_source_capture_identity({
+        "archive_id": "vintage_incomplete_identity", "status": "failed",
+    })
+
+    assert review["identity_state"] == "incomplete"
+    assert "issue_time_utc" in review["missing_core_fields"]
+    assert "gold_manifest_sha256" in review["missing_core_fields"]
 
 
 def test_default_database_is_under_injected_workspace(tmp_path: Path) -> None:
