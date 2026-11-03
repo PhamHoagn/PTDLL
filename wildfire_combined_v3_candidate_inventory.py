@@ -21,13 +21,13 @@ import wildfire_prospective_contracts as contracts
 ROOT = Path(__file__).resolve().parent
 INVENTORY_DOMAIN = b"wildfire-combined-v3-local-candidate-inventory-v1\n"
 RESULT_DOMAIN = b"wildfire-combined-v3-candidate-inventory-result-v1\n"
-MAX_CANDIDATE_BUNDLES = 512
+MAX_CANDIDATE_BUNDLES = 2048
 MAX_MANIFEST_BYTES = 1024 * 1024
-MAX_MANIFEST_BYTES_TOTAL = 16 * 1024 * 1024
+MAX_MANIFEST_BYTES_TOTAL = 64 * 1024 * 1024
 MAX_CANDIDATE_ARTIFACT_BYTES = 256 * 1024 * 1024
 MAX_CANDIDATE_ARTIFACT_BYTES_TOTAL = 4 * 1024 * 1024 * 1024
 MAX_CANDIDATE_ROWS_PER_BUNDLE = 100_000
-MAX_CANDIDATE_ROWS_TOTAL = 1_000_000
+MAX_CANDIDATE_ROWS_TOTAL = 8_000_000
 REPARSE_POINT_ATTRIBUTE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 CANDIDATE_ID_RE = re.compile(r"candidate_v3_[0-9a-f]{64}\Z")
 ARTIFACT_NAME = "features.parquet"

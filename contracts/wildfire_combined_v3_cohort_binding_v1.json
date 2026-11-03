@@ -12,7 +12,9 @@
     "feature_contract_id": "wildfire_operational_forecast_24h_v3_combined",
     "feature_contract_sha256": "78cb662bf3ea5dc21298efa3691b7cc4d5be38df3f5903a927e3995033fb4cce",
     "label_semantics_contract_id": "firms_matured_cell_window_event_24h_v1",
-    "label_semantics_contract_sha256": "7b506ea00eab8d7f943eaddb114aa39e4867cd84a8eef7ca24a023fbe67a7414"
+    "label_semantics_contract_sha256": "7b506ea00eab8d7f943eaddb114aa39e4867cd84a8eef7ca24a023fbe67a7414",
+    "evaluation_policy_id": "operational_wildfire_evaluation_policy_v3",
+    "evaluation_policy_sha256": "526f75d87247876fd48090d2c90d0da7f4abc2d734dffa438c48ceae96606d46"
   },
   "cohort": {
     "scope": "one immutable training or evaluation cohort",
@@ -228,10 +230,36 @@
   },
   "trusted_verifiers": {
     "source_asof_and_completeness_verifier": {
-      "verifier_id": null,
-      "code_path": null,
-      "code_sha256": null,
-      "activation": "blocked_until_independently_reviewed_local_verifier_is_implemented_and_pinned"
+      "verifier_id": "wildfire_combined_v3_source_asof_completeness_verifier",
+      "code_path": "wildfire_combined_v3_source_verifier.py",
+      "code_sha256": "f15600eb1f8f7aadb37ed11877213c2693275b0e47f8329c877678306c4a2f9e",
+      "activation": "local_diagnostic_only",
+      "dependency_pins": {
+        "wildfire_prospective_contracts": {
+          "code_path": "wildfire_prospective_contracts.py",
+          "code_sha256": "13b58ef6cabc245593511565540104923c940e4ae939a7ad97096a6d3a66b118"
+        },
+        "wildfire_combined_v2_sources": {
+          "code_path": "wildfire_combined_v2_sources.py",
+          "code_sha256": "5be3845401b873dabefb38d4f1b5ba4a1928c7bfa16b1a6c4b52979836be9a0a"
+        },
+        "wildfire_combined_v2_features": {
+          "code_path": "wildfire_combined_v2_features.py",
+          "code_sha256": "ab840575171eb0e9ca233f7a39ad12b0ce857c7ccea4bcb1bfb470e914b903bb"
+        },
+        "wildfire_combined_v2_assembler": {
+          "code_path": "wildfire_combined_v2_assembler.py",
+          "code_sha256": "30d61b9b16093df88ff28bbea1d740152c6c1338211a9e156ce130cc777a428c"
+        },
+        "wildfire_combined_v2_candidates": {
+          "code_path": "wildfire_combined_v2_candidates.py",
+          "code_sha256": "4057d40ffd5bee4ba8ed1a1bb6be8ed9e031f473212191dd199374a3f5fd8022"
+        },
+        "wildfire_combined_v3_candidate_inventory": {
+          "code_path": "wildfire_combined_v3_candidate_inventory.py",
+          "code_sha256": "55a2bc3753c8725a698509b4d87517876a1a9ee98136252b99a6d4fc9ab3d47b"
+        }
+      }
     },
     "settled_label_verifier": {
       "verifier_id": null,
@@ -242,8 +270,8 @@
     "candidate_issue_inventory_verifier": {
       "verifier_id": "wildfire_combined_v3_local_candidate_inventory_reader",
       "code_path": "wildfire_combined_v3_candidate_inventory.py",
-      "code_sha256": "0637329454b78b50860bf7dc7d7ac882f359cc789386f454bc207389483f3200",
-      "activation": "blocked_until_independently_reviewed_and_bound_to_source_completeness_verification"
+      "code_sha256": "55a2bc3753c8725a698509b4d87517876a1a9ee98136252b99a6d4fc9ab3d47b",
+      "activation": "local_diagnostic_only"
     },
     "chronological_split_and_target_purge_verifier": {
       "verifier_id": "wildfire_combined_v3_split_purge_verifier",

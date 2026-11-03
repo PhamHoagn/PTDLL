@@ -1,9 +1,10 @@
 """Read-only readiness plan for the combined-v3 wildfire training cohort.
 
-This command connects the existing local inventory, split/purge and contract
-checks into one diagnostic. It never reads label Parquet, invokes a trainer,
-scores a model, writes project artifacts, or promotes a caller claim into
-trusted evidence. Interpreter bytecode generation is disabled by the CLI.
+This command connects the local source-binding diagnostic, candidate inventory,
+split/purge and contract checks into one read-only report. It never reads label
+Parquet, invokes a trainer, scores a model, writes project artifacts, or
+promotes a caller claim into trusted evidence. Interpreter bytecode generation
+is disabled by the CLI.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import os
 import re
 import stat
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,7 @@ CONTRACT_ROOT = ROOT / "contracts"
 FEATURE_CONTRACT_PATH = CONTRACT_ROOT / "wildfire_operational_forecast_24h_v3_combined.json"
 POLICY_PATH = CONTRACT_ROOT / "operational_wildfire_evaluation_policy_v3.json"
 COHORT_PATH = CONTRACT_ROOT / "wildfire_combined_v3_cohort_binding_v1.json"
+LABEL_CONTRACT_PATH = CONTRACT_ROOT / "firms_matured_cell_window_event_24h_v1.json"
 LABEL_BUNDLE_ROOT = ROOT / "data" / "wildfire_refresh" / "operational_settled_labels_v3"
 PLANNER_ID = "wildfire_combined_v3_training_readiness_preflight"
 EXPECTED_VERIFIER_PATHS = {
@@ -55,8 +58,9 @@ EXPECTED_VERIFIER_IDS = {
     ),
 }
 MAX_CONTRACT_BYTES = 2 * 1024 * 1024
-MAX_LABEL_BUNDLE_ENTRIES = 512
+MAX_LABEL_BUNDLE_ENTRIES = 2048
 MAX_VERIFIER_CODE_BYTES = 16 * 1024 * 1024
+SOURCE_VERIFICATION_RESULT_DOMAIN = b"wildfire-combined-v3-source-verification-v1\n"
 SHA256_RE = re.compile(r"[0-9a-f]{64}\Z")
 REPARSE_POINT_ATTRIBUTE = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
@@ -77,10 +81,23 @@ def _read_contract(path: Path) -> tuple[dict[str, Any], str]:
             or not stat.S_ISREG(info.st_mode)
             or info.st_size > MAX_CONTRACT_BYTES):
         raise ValueError("contract_path_or_size_invalid")
-    with path.open("rb") as stream:
-        raw = stream.read(MAX_CONTRACT_BYTES + 1)
+    try:
+        with path.open("rb") as stream:
+            opened_before = os.fstat(stream.fileno())
+            raw = stream.read(MAX_CONTRACT_BYTES + 1)
+            opened_after = os.fstat(stream.fileno())
+        path_after = path.stat()
+    except OSError as error:
+        raise ValueError("contract_unreadable") from error
     if len(raw) > MAX_CONTRACT_BYTES:
         raise ValueError("contract_too_large")
+    signature = lambda item: (
+        item.st_dev, item.st_ino, item.st_mode, item.st_size, item.st_mtime_ns,
+    )
+    if (len(raw) != opened_before.st_size
+            or signature(opened_before) != signature(opened_after)
+            or signature(opened_after) != signature(path_after)):
+        raise ValueError("contract_changed_while_reading")
     value = json.loads(raw.decode("utf-8"), object_pairs_hook=_strict_object)
     if not isinstance(value, dict):
         raise ValueError("contract_object_required")
@@ -106,38 +123,35 @@ def _contract_result() -> tuple[dict[str, Any] | None, dict[str, Any] | None,
             values.append(None)
             blockers.append(f"{name}_contract_unreadable_or_invalid")
     feature, policy, cohort = values
-    previous_flag = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
     try:
-        import wildfire_prospective_contracts as runtime_contracts
-    except Exception:
-        runtime_contracts = None
-    finally:
-        sys.dont_write_bytecode = previous_flag
+        label_contract, label_contract_hash = _read_contract(LABEL_CONTRACT_PATH)
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError, RecursionError):
+        label_contract = None
+        label_contract_hash = None
+        blockers.append("label_semantics_contract_unreadable_or_invalid")
     if feature is not None and (
         feature.get("contract_id") != "wildfire_operational_forecast_24h_v3_combined"
         or feature.get("predictor_count") != 26
         or feature.get("status") not in {"design_only", "approved"}
     ):
         blockers.append("feature_contract_identity_or_shape_invalid")
-    if runtime_contracts is None:
-        blockers.append("runtime_feature_contract_pins_unavailable")
-    elif (runtime_contracts.COMBINED_FEATURE_CONTRACT_ID
-          != "wildfire_operational_forecast_24h_v3_combined"
-          or hashes.get("feature")
-          != runtime_contracts.COMBINED_FEATURE_CONTRACT_SHA256
-          or feature is None
-          or feature.get("contract_id")
-          != runtime_contracts.COMBINED_FEATURE_CONTRACT_ID):
-        blockers.append("feature_contract_runtime_pin_mismatch")
+    if (label_contract is not None
+            and label_contract.get("contract_id")
+            != "firms_matured_cell_window_event_24h_v1"):
+        blockers.append("label_semantics_contract_identity_invalid")
+    feature_target = feature.get("target") if isinstance(feature, dict) else None
+    if (not isinstance(feature_target, dict)
+            or feature_target.get("label_contract_id")
+            != "firms_matured_cell_window_event_24h_v1"
+            or feature_target.get("label_contract_sha256") != label_contract_hash):
+        blockers.append("feature_contract_label_pin_mismatch")
     if cohort is not None:
         cohort_contracts = cohort.get("contracts")
         if (not isinstance(cohort_contracts, dict)
                 or cohort_contracts.get("label_semantics_contract_id")
                 != "firms_matured_cell_window_event_24h_v1"
-                or runtime_contracts is None
                 or cohort_contracts.get("label_semantics_contract_sha256")
-                != runtime_contracts.LABEL_CONTRACT_SHA256):
+                != label_contract_hash):
             blockers.append("cohort_label_contract_pin_mismatch")
     if cohort is not None:
         cohort_contracts = cohort.get("contracts")
@@ -147,6 +161,17 @@ def _contract_result() -> tuple[dict[str, Any] | None, dict[str, Any] | None,
                 or cohort_contracts.get("feature_contract_sha256")
                 != hashes.get("feature")):
             blockers.append("cohort_feature_contract_pin_mismatch")
+        if (not isinstance(cohort_contracts, dict)
+                or cohort_contracts.get("evaluation_policy_id")
+                != "operational_wildfire_evaluation_policy_v3"
+                or cohort_contracts.get("evaluation_policy_sha256")
+                != hashes.get("policy")):
+            blockers.append("cohort_evaluation_policy_pin_mismatch")
+    if policy is not None and (
+        policy.get("label_contract_id") != "firms_matured_cell_window_event_24h_v1"
+        or policy.get("label_contract_sha256") != label_contract_hash
+    ):
+        blockers.append("evaluation_policy_label_contract_pin_mismatch")
     if policy is not None:
         if (policy.get("policy_id") != "operational_wildfire_evaluation_policy_v3"
                 or policy.get("feature_contract_id")
@@ -287,32 +312,202 @@ def _label_bundle_inventory() -> dict[str, Any]:
     }
 
 
-def _load_local_modules() -> tuple[Any, Any, Any]:
-    old_flag = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
+def _load_pinned_module(
+    record: dict[str, Any] | None, key: str,
+) -> tuple[Any | None, str | None]:
+    verified, error = _verify_code_record(record, key)
+    if error or verified is None:
+        return None, error or f"{key}_pin_invalid"
+    if verified.get("activation") not in {
+        "local_diagnostic_only", "reviewed_diagnostic_only", "approved_active",
+    }:
+        return None, f"{key}_not_reviewed_for_execution"
+    path = ROOT / str(verified["code_path"])
+    module_name = f"_codex_pinned_{key}"
     try:
-        import wildfire_combined_v3_candidate_inventory as candidate_inventory
-        import wildfire_combined_v3_split_purge as split_purge
-        import wildfire_prospective_contracts as contracts
-    finally:
-        sys.dont_write_bytecode = old_flag
-    return candidate_inventory, split_purge, contracts
+        expected_path = path.resolve(strict=True)
+        source_bytes = expected_path.read_bytes()
+        if (len(source_bytes) > MAX_VERIFIER_CODE_BYTES
+                or hashlib.sha256(source_bytes).hexdigest() != verified.get("code_sha256")):
+            return None, f"{key}_code_hash_mismatch_before_import"
+        existing = sys.modules.get(module_name)
+        if existing is not None:
+            loaded_path = Path(getattr(existing, "__file__", "")).resolve(strict=True)
+            loaded_hash = hashlib.sha256(loaded_path.read_bytes()).hexdigest()
+            if loaded_path != expected_path or loaded_hash != verified.get("code_sha256"):
+                return None, f"{key}_preloaded_module_mismatch"
+            return existing, None
+        module = types.ModuleType(module_name)
+        module.__file__ = str(expected_path)
+        module.__package__ = ""
+        sys.modules[module_name] = module
+        old_flag = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            code = compile(source_bytes, str(expected_path), "exec", dont_inherit=True)
+            exec(code, module.__dict__)
+        except Exception:
+            sys.modules.pop(module_name, None)
+            raise
+        finally:
+            sys.dont_write_bytecode = old_flag
+        loaded_path = Path(getattr(module, "__file__", "")).resolve(strict=True)
+        loaded_hash = hashlib.sha256(loaded_path.read_bytes()).hexdigest()
+    except Exception as error:
+        return None, f"{key}_pinned_import_failed:{type(error).__name__}"
+    if (loaded_path != expected_path
+            or loaded_hash != verified.get("code_sha256")):
+        sys.modules.pop(module_name, None)
+        return None, f"{key}_runtime_code_mismatch"
+    return module, None
+
+
+def _validate_source_verification_result(
+    result: Any,
+    module: Any,
+    source_record: dict[str, Any] | None,
+    cohort: dict[str, Any] | None,
+    contract_hashes: dict[str, str],
+) -> dict[str, Any]:
+    errors: list[str] = []
+    if not isinstance(result, dict):
+        return {"status": "invalid", "valid": False,
+                "blockers": ["source_verification_result_not_object"]}
+    if result.get("schema_version") != 1 or result.get("verifier_id") != (
+            EXPECTED_VERIFIER_IDS["source_asof_and_completeness_verifier"]):
+        errors.append("source_verification_result_identity_invalid")
+    module_path = getattr(module, "__file__", None)
+    try:
+        actual_module_path = Path(module_path).resolve(strict=True)
+        actual_code_sha256 = hashlib.sha256(actual_module_path.read_bytes()).hexdigest()
+    except (OSError, TypeError, ValueError):
+        actual_module_path = None
+        actual_code_sha256 = None
+    expected_code_sha256 = (
+        source_record.get("code_sha256") if isinstance(source_record, dict) else None
+    )
+    if (actual_code_sha256 is None
+            or result.get("verifier_code_sha256") != actual_code_sha256
+            or (expected_code_sha256 is not None
+                and result.get("verifier_code_sha256") != expected_code_sha256)):
+        errors.append("source_verification_result_code_binding_invalid")
+    expected_contracts = {
+        "feature": contract_hashes.get("feature"),
+        "policy": contract_hashes.get("policy"),
+        "cohort": contract_hashes.get("cohort"),
+    }
+    if result.get("contract_sha256") != expected_contracts:
+        errors.append("source_verification_result_contract_binding_invalid")
+    trusted = cohort.get("trusted_verifiers") if isinstance(cohort, dict) else None
+    trusted = trusted if isinstance(trusted, dict) else {}
+    source_pin = trusted.get("source_asof_and_completeness_verifier")
+    source_pin = source_pin if isinstance(source_pin, dict) else {}
+    expected_dependencies = source_pin.get("dependency_pins")
+    observed_dependencies = result.get("dependency_code_sha256")
+    if not isinstance(expected_dependencies, dict) or not isinstance(observed_dependencies, dict):
+        errors.append("source_verification_dependency_binding_missing")
+    else:
+        expected_dependency_hashes = {
+            name: record.get("code_sha256")
+            for name, record in expected_dependencies.items()
+            if isinstance(record, dict)
+        }
+        if observed_dependencies != expected_dependency_hashes:
+            errors.append("source_verification_dependency_binding_invalid")
+    status = result.get("status")
+    if status not in {"blocked", "computed_unverified", "verified"}:
+        errors.append("source_verification_status_invalid")
+    blockers = result.get("blockers")
+    if not isinstance(blockers, list) or any(not isinstance(item, str) for item in blockers):
+        errors.append("source_verification_blockers_invalid")
+        blockers = []
+    overflow = result.get("blocker_overflow_count")
+    if type(overflow) is not int or overflow < 0:
+        errors.append("source_verification_blocker_overflow_invalid")
+        overflow = 1
+    elif overflow != 0:
+        errors.append("source_verification_blocker_overflow_nonzero")
+    if status == "verified":
+        required_true = (
+            "source_asof_verified",
+            "candidate_inventory_completeness_verified",
+            "fire_history_completeness_verified",
+            "trusted_availability_evidence_validated",
+            "issue_schedule_is_trusted",
+            "dependency_modules_loaded",
+        )
+        if blockers or overflow != 0 or any(result.get(key) is not True for key in required_true):
+            errors.append("source_verification_verified_state_inconsistent")
+    execution = result.get("execution")
+    if not isinstance(execution, dict):
+        errors.append("source_verification_execution_boundary_missing")
+    else:
+        for key in (
+            "network_requests_performed", "provider_requests_performed",
+            "writes_performed", "training_invoked", "scoring_invoked",
+        ):
+            if execution.get(key) is not False:
+                errors.append(f"source_verification_execution_boundary_invalid:{key}")
+    authorization_fields = (
+        "feature_table_authorized", "training_authorized", "scoring_authorized",
+    )
+    for key in authorization_fields:
+        value = result.get(key)
+        if type(value) is not bool:
+            errors.append(f"source_verification_authorization_flag_invalid:{key}")
+        elif status != "verified" and value is not False:
+            errors.append(f"source_verification_unverified_state_authorized:{key}")
+    if (result.get("training_authorized") is True
+            and result.get("feature_table_authorized") is not True):
+        errors.append("source_verification_training_authorized_without_feature_table")
+    if (result.get("scoring_authorized") is True
+            and result.get("feature_table_authorized") is not True):
+        errors.append("source_verification_scoring_authorized_without_feature_table")
+    try:
+        payload = dict(result)
+        claimed_result_sha256 = payload.pop("result_sha256", None)
+        canonical = json.dumps(
+            payload, ensure_ascii=False, allow_nan=False,
+            sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+        actual_result_sha256 = hashlib.sha256(
+            SOURCE_VERIFICATION_RESULT_DOMAIN + canonical
+        ).hexdigest()
+    except (TypeError, ValueError):
+        claimed_result_sha256 = None
+        actual_result_sha256 = None
+    if (not isinstance(claimed_result_sha256, str)
+            or not SHA256_RE.fullmatch(claimed_result_sha256)
+            or claimed_result_sha256 != actual_result_sha256):
+        errors.append("source_verification_result_hash_invalid")
+    errors = list(dict.fromkeys(errors))
+    return {
+        "status": "valid" if not errors else "invalid",
+        "valid": not errors,
+        "result_status": status,
+        "result_sha256": result.get("result_sha256"),
+        "blocker_count": len(blockers),
+        "blocker_overflow_count": overflow,
+        "blockers": errors,
+        "hash_is_integrity_only_not_authenticity": True,
+    }
 
 
 def create_plan() -> dict[str, Any]:
     """Return current local readiness without opening a training/scoring path."""
     blockers: list[str] = []
-    try:
-        candidate_inventory, split_purge, contracts = _load_local_modules()
-    except Exception as error:
-        candidate_inventory = split_purge = contracts = None
-        blockers.append(f"v3_preflight_component_import_failed:{type(error).__name__}")
     feature, policy, cohort, contract_hashes, contract_blockers = _contract_result()
     blockers.extend(contract_blockers)
+    source_verifier = None
+    split_purge = None
     local_inventory: dict[str, Any] | None = None
     split_result: dict[str, Any] | None = None
     verifier_pins: dict[str, Any] = {}
     candidate_count: int | None = None
+    source_verification: dict[str, Any] | None = None
+    source_verification_audit: dict[str, Any] | None = None
+    source_verifier_invocation_attempted = False
+    source_verifier_record: dict[str, Any] | None = None
 
     if cohort is not None:
         pins = cohort.get("trusted_verifiers")
@@ -334,11 +529,27 @@ def create_plan() -> dict[str, Any]:
                 "activation": record.get("activation") if record else None,
                 "source_file_hash_matches": error is None and record is not None,
                 "activation_approved": activation_approved,
+                "activation_local_diagnostic_only": bool(
+                    record and record.get("activation") == "local_diagnostic_only"
+                    and error is None
+                ),
             }
             if error:
                 blockers.append(error)
             elif not activation_approved:
                 blockers.append(f"{key}_not_approved_active")
+            if key in {
+                "source_asof_and_completeness_verifier",
+                "chronological_split_and_target_purge_verifier",
+            }:
+                module, module_error = _load_pinned_module(record, key)
+                if module_error:
+                    blockers.append(module_error)
+                elif key == "source_asof_and_completeness_verifier":
+                    source_verifier = module
+                    source_verifier_record = record
+                else:
+                    split_purge = module
         adapter = cohort.get("candidate_label_crosswalk_adapter")
         adapter_record = None
         if isinstance(adapter, dict):
@@ -373,10 +584,50 @@ def create_plan() -> dict[str, Any]:
             blockers.append("candidate_label_crosswalk_adapter_not_approved_active")
 
     try:
-        if candidate_inventory is None or split_purge is None or contracts is None:
-            raise RuntimeError("v3_preflight_component_unavailable")
-        local_inventory = candidate_inventory.scan_local_candidate_inventory()
-        if local_inventory.get("status") != "computed":
+        if source_verifier is None:
+            blockers.append("v3_source_verifier_not_pinned_for_diagnostics")
+        else:
+            source_verifier_invocation_attempted = True
+            source_verification = source_verifier.verify_local_candidate_sources()
+            source_verification_audit = _validate_source_verification_result(
+                source_verification,
+                source_verifier,
+                source_verifier_record,
+                cohort,
+                contract_hashes,
+            )
+            if source_verification_audit.get("valid") is not True:
+                blockers.append("v3_source_verification_receipt_invalid")
+                audit_blockers = source_verification_audit.get("blockers")
+                if isinstance(audit_blockers, list):
+                    blockers.extend(
+                        f"source_receipt:{item}" for item in audit_blockers
+                        if isinstance(item, str)
+                    )
+            if source_verification_audit.get("result_status") != "verified":
+                blockers.append("v3_source_verification_not_verified")
+        if isinstance(source_verification, dict):
+            local_inventory = source_verification.get("candidate_inventory")
+            if not isinstance(local_inventory, dict):
+                local_inventory = None
+            source_blockers = source_verification.get("blockers")
+            if isinstance(source_blockers, list):
+                blockers.extend(item for item in source_blockers if isinstance(item, str))
+            if source_verification.get("source_asof_verified") is not True:
+                blockers.append("v3_source_asof_completeness_not_verified")
+            if source_verification.get("candidate_inventory_completeness_verified") is not True:
+                blockers.append("v3_candidate_issue_inventory_completeness_not_verified")
+            if source_verification.get("fire_history_completeness_verified") is not True:
+                blockers.append("v3_fire_history_region_completeness_not_verified")
+            if source_verification.get("feature_table_authorized") is not True:
+                blockers.append("v3_feature_table_not_authorized_by_source_verifier")
+            if source_verification.get("training_authorized") is not True:
+                blockers.append("v3_training_not_authorized_by_source_verifier")
+        if source_verification is not None and not isinstance(source_verification, dict):
+            raise RuntimeError("v3_source_verification_result_invalid")
+        if local_inventory is None:
+            blockers.append("v3_candidate_inventory_not_available_from_source_verifier")
+        elif local_inventory.get("status") != "computed":
             inventory_blockers = local_inventory.get("blockers", [])
             blockers.extend(
                 item for item in inventory_blockers if isinstance(item, str)
@@ -404,26 +655,29 @@ def create_plan() -> dict[str, Any]:
                         "calibration_start_utc", "validation_start_utc",
                         "test_start_utc", "test_end_exclusive_utc",
                     ))):
-                try:
-                    split_result = split_purge.verify_issue_time_split(
-                        groups,
-                        cutoffs,
-                        minimum_issue_groups_per_partition=(
-                            policy_split.get("minimum_issue_groups_per_partition", 3)
-                        ),
-                        evaluation_policy_sha256=contract_hashes["policy"],
-                        cohort_binding_contract_sha256=contract_hashes["cohort"],
-                    )
-                except (TypeError, ValueError) as error:
-                    blockers.append(
-                        f"v3_split_purge_failed:{getattr(error, 'code', type(error).__name__)}"
-                    )
-                if split_result is None:
-                    pass
-                elif split_result.get("status") != "computed":
-                    blockers.append("v3_split_purge_not_computed")
+                if split_purge is None:
+                    blockers.append("v3_split_purge_not_pinned_for_execution")
                 else:
-                    blockers.append("v3_split_purge_computed_not_trusted")
+                    try:
+                        split_result = split_purge.verify_issue_time_split(
+                            groups,
+                            cutoffs,
+                            minimum_issue_groups_per_partition=(
+                                policy_split.get("minimum_issue_groups_per_partition", 3)
+                            ),
+                            evaluation_policy_sha256=contract_hashes["policy"],
+                            cohort_binding_contract_sha256=contract_hashes["cohort"],
+                        )
+                    except (TypeError, ValueError) as error:
+                        blockers.append(
+                            f"v3_split_purge_failed:{getattr(error, 'code', type(error).__name__)}"
+                        )
+                    if split_result is None:
+                        pass
+                    elif split_result.get("status") != "computed":
+                        blockers.append("v3_split_purge_not_computed")
+                    else:
+                        blockers.append("v3_split_purge_computed_not_trusted")
             else:
                 blockers.append("v3_split_purge_not_computable_from_local_inventory")
     except Exception as error:
@@ -435,7 +689,6 @@ def create_plan() -> dict[str, Any]:
     else:
         blockers.append("v3_settled_label_bundle_not_verified")
     blockers.extend([
-        "v3_source_asof_completeness_not_verified",
         "v3_settled_label_maturity_and_opportunity_proofs_not_verified",
         "v3_candidate_label_adapter_not_integrated_with_trainer",
         "v3_training_and_scoring_remain_disabled",
@@ -477,6 +730,8 @@ def create_plan() -> dict[str, Any]:
             ),
         },
         "verifier_pin_audit": verifier_pins,
+        "source_verification": source_verification,
+        "source_verification_receipt_audit": source_verification_audit,
         "candidate_inventory": local_inventory,
         "candidate_issue_group_count": candidate_count,
         "split_purge_result": split_result,
@@ -499,6 +754,13 @@ def create_plan() -> dict[str, Any]:
         "execution": {
             "label_rows_read": False,
             "proof_rows_read": False,
+            "source_verifier_invocation_attempted": source_verifier_invocation_attempted,
+            "source_verifier_invoked": source_verification is not None,
+            "source_rows_scanned": bool(
+                isinstance(source_verification, dict)
+                and isinstance(source_verification.get("execution"), dict)
+                and source_verification["execution"].get("source_rows_scanned") is True
+            ),
             "trainer_invoked": False,
             "model_deserialized": False,
             "scores_computed": False,
