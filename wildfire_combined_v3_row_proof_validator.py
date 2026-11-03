@@ -168,7 +168,7 @@ def _row_map(
         if key in indexed:
             raise RowProofValidationError(f"{field}_duplicate_key")
         proof_id = row.get("proof_id")
-        if proof_id is not None:
+        if "proof_id" in required:
             proof_id = _text(proof_id, f"{field}_proof_id")
             if proof_id in proof_ids:
                 raise RowProofValidationError(f"{field}_duplicate_proof_id")
